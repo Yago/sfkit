@@ -1,0 +1,182 @@
+import { expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import {
+  board,
+  boardColumns,
+  documentParts,
+  elapsed,
+  fileLabel,
+  flag,
+  jobs,
+  roundChips,
+  sortFiles,
+  tone,
+  totals,
+  type Job,
+} from "../src/dashboard.ts"
+
+function root() {
+  const root = mkdtempSync(join(tmpdir(), "dashboard-test-"))
+  const job = join(root, "jobs", "001-x")
+  mkdirSync(join(job, "round-1"), { recursive: true })
+  writeFileSync(join(job, "job.json"), '{"id":"001-x"}')
+  writeFileSync(join(job, "spec.md"), "# Spec\n\nbody")
+  writeFileSync(join(job, "round-1", "checks.md"), "GATE: PASS\nCOMMIT: abc")
+  writeFileSync(join(job, "round-1", "checks.log"), "log")
+  mkdirSync(join(root, "jobs", "stray"))
+  return root
+}
+
+function job(over: Partial<Job> = {}): Job {
+  return {
+    id: "001-x",
+    title: "X",
+    stage: "review",
+    round: 1,
+    issue: 1,
+    cost_usd: 1.5,
+    started: "2026-01-01T10:00:00Z",
+    files: {},
+    ...over,
+  }
+}
+
+test("reads each job with the first line of its markdown files", () => {
+  expect(jobs(root())).toEqual([
+    {
+      id: "001-x",
+      files: { "round-1/checks.md": "GATE: PASS", "spec.md": "# Spec" },
+    } as unknown as Job,
+  ])
+})
+
+test("puts each job in its stage's column, newest first, and reports unknown stages", () => {
+  const { columns, problems } = board([
+    job({ id: "001-a", stage: "spec" }),
+    job({ id: "002-b", stage: "spec" }),
+    job({ id: "003-c", stage: "needs-human" }),
+    job({ id: "004-d", stage: "lost" }),
+  ])
+  const ids = Object.fromEntries(
+    columns.map((c) => [c.column.label, c.jobs.map((j) => j.id)])
+  )
+  expect(ids.Spec).toEqual(["002-b", "001-a"])
+  expect(ids["Needs human"]).toEqual(["003-c"])
+  expect(problems).toEqual(['Job 004-d has unknown stage "lost"'])
+})
+
+test("shows a round's reviewers only once its gate passed", () => {
+  const reviewers = { code: "sonnet", security: "opus" }
+  const failed = job({
+    agents: { reviewers },
+    files: { "round-1/checks.md": "GATE: FAIL" },
+  })
+  expect(roundChips(failed, 1)).toEqual([
+    { label: "gate", verdict: "FAIL", waiting: false },
+  ])
+
+  const reviewing = job({
+    agents: { reviewers },
+    files: {
+      "round-1/checks.md": "GATE: PASS",
+      "round-1/review-code.md": "VERDICT: CHANGES",
+    },
+  })
+  expect(roundChips(reviewing, 1)).toEqual([
+    { label: "gate", verdict: "PASS", waiting: false },
+    { label: "code", verdict: "CHANGES", waiting: true },
+    { label: "sec", verdict: "pending", waiting: true },
+  ])
+})
+
+test("marks a verdict line it cannot read as invalid", () => {
+  const j = job({
+    stage: "gate",
+    files: { "round-1/checks.md": "GATE: maybe" },
+  })
+  expect(roundChips(j, 1)[0]).toEqual({
+    label: "gate",
+    verdict: "invalid",
+    waiting: true,
+  })
+})
+
+test("counts time until the job ended, or until now", () => {
+  expect(elapsed(job({ ended: "2026-01-01T10:42:00Z" }))).toBe("42m")
+  expect(elapsed(job(), new Date("2026-01-01T12:05:00Z"))).toBe("2h05m")
+})
+
+test("flags the jobs that wait on someone", () => {
+  expect(flag(job({ stage: "needs-human" }))).toEqual({
+    text: "your call",
+    tone: "human",
+  })
+  expect(flag(job({ stage: "needs-info" }))).toEqual({
+    text: "asked author",
+    tone: "wait",
+  })
+  expect(flag(job())).toBeNull()
+})
+
+test("totals running jobs and cost", () => {
+  expect(totals([job(), job({ stage: "merged", cost_usd: 2 })])).toBe(
+    "1 running · $3.50 API-equivalent"
+  )
+})
+
+test("fits 7 columns, 4, or a single list to the terminal width", () => {
+  expect(boardColumns(180)).toBe(7)
+  expect(boardColumns(120)).toBe(4)
+  expect(boardColumns(80)).toBe(1)
+})
+
+test("orders a job's files as its steps write them", () => {
+  expect(
+    sortFiles([
+      "round-2/checks.md",
+      "round-1/review-ui.md",
+      "feedback-1.md",
+      "spec.md",
+      "round-1/checks.md",
+      "issue.md",
+    ])
+  ).toEqual([
+    "issue.md",
+    "spec.md",
+    "feedback-1.md",
+    "round-1/checks.md",
+    "round-1/review-ui.md",
+    "round-2/checks.md",
+  ])
+  expect(fileLabel("round-2/review-code.md")).toEqual({
+    group: "Round 2",
+    name: "R2 code",
+  })
+  expect(fileLabel("spec.md")).toEqual({ group: "Job", name: "spec.md" })
+})
+
+test("gives verdict lines a tone", () => {
+  expect(tone("GATE: PASS")).toBe("good")
+  expect(tone("VERDICT: CHANGES")).toBe("warn")
+  expect(tone("ESCALATE")).toBe("stop")
+  expect(tone("# Spec")).toBeNull()
+})
+
+test("splits a file into verdict, header, summary and body", () => {
+  const src =
+    "VERDICT: PASS\nROUND: 2\nCOMMIT: abc\n\n# Review\n\n## Summary\n\n- ok\n\n## Details\n\ntext\n"
+  expect(documentParts(src)).toEqual({
+    verdict: { text: "VERDICT: PASS", tone: "good" },
+    head: "ROUND: 2\nCOMMIT: abc",
+    summary: "- ok",
+    body: "# Review\n\n## Details\n\ntext",
+  })
+  expect(documentParts("# Spec\n\nbody")).toEqual({
+    verdict: null,
+    head: null,
+    summary: null,
+    body: "# Spec\n\nbody",
+  })
+})
