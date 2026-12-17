@@ -106,7 +106,7 @@ export function checkVersion(
     return `factory/config.json has no "sfkit" version range; add "sfkit": "^${version}"`
   ensure(
     Bun.semver.satisfies(version, config.sfkit),
-    `this project needs sfkit ${config.sfkit}, but sfkit ${version} is installed: bun add -g sfkit@'${config.sfkit}'`
+    `this project needs sfkit ${config.sfkit}, but sfkit ${version} is installed: bun add -g sfkit-cli@'${config.sfkit}'`
   )
   return null
 }

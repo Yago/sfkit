@@ -13,10 +13,10 @@ The agents, the orchestrating skill, the configuration and the checks belong to 
 sfkit runs on [Bun](https://bun.sh) 1.3.14 or later.
 
 ```bash
-bun add -g sfkit
+bun add -g sfkit-cli
 ```
 
-`bunx sfkit …` works too, installed or not.
+`bunx sfkit-cli …` works too, installed or not.
 
 ## Set up a project
 
