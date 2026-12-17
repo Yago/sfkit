@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Yago/sfkit/main/assets/logo-dark.svg">
+    <img alt="sfkit" src="https://raw.githubusercontent.com/Yago/sfkit/main/assets/logo-light.svg" width="300">
+  </picture>
+</p>
+
 # sfkit
 
 A software factory for [Claude Code](https://claude.com/claude-code). It takes the GitHub issues
@@ -7,6 +14,95 @@ issue, and shows the jobs on a terminal dashboard.
 sfkit is the factory's engine: the commands that hold each job's state and refuse illegal moves.
 The agents, the orchestrating skill, the configuration and the checks belong to each project.
 `sfkit init` gives you generic ones to start from.
+
+sfkit is largely inspired by the
+[zazencodes software factory](https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code-v2)
+(see [Credits](#credits)).
+
+## How it fits together
+
+The factory has three parts. The **engine** is this package. The **project kit** is what
+`sfkit init` copies into a project, which owns it from then on. The **runtime state** is what the
+factory writes while it works, and git ignores it.
+
+```mermaid
+flowchart TB
+  subgraph GH["GitHub"]
+    issues["issues labeled factory"]
+    prs["pull requests"]
+  end
+
+  subgraph CC["Claude Code"]
+    orch["/factory session: the orchestrator"]
+    agents["agents: intake · spec-writer · builder<br/>reviewers · approver"]
+  end
+
+  subgraph KIT["Project kit: committed, owned by the project"]
+    kitfiles[".claude/skills/factory<br/>.claude/agents/*.md"]
+    config["factory/config.json"]
+    checks["factory/checks.sh"]
+  end
+
+  subgraph ENGINE["Engine: sfkit-cli"]
+    job["sfkit job"]
+    gate["sfkit gate"]
+    route["sfkit route"]
+    dash["sfkit dashboard"]
+    init["sfkit init + templates"]
+  end
+
+  subgraph RUN["Runtime state: gitignored"]
+    jobs["factory/jobs/&lt;id&gt;/"]
+    wt[".worktrees/&lt;id&gt;"]
+  end
+
+  issues --> orch
+  kitfiles -- "instruct" --> CC
+  orch -- "spawns" --> agents
+  orch -- "calls" --> ENGINE
+  agents -- "reports" --> jobs
+  agents -- "commits" --> wt
+  wt -- "pushes" --> prs
+  job -- "only writer of job.json" --> jobs
+  gate -- "runs" --> checks
+  route -- "reads" --> config
+  dash -- "reads" --> jobs
+  init -. "seeds once" .-> KIT
+```
+
+Each issue becomes one job, which moves through these stages. Only `sfkit job advance` moves it,
+and it refuses a move the job's files do not justify.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> intake
+  intake --> needs_info: NEEDS-INFO
+  needs_info --> intake: author replied
+  intake --> spec: ACCEPT
+  spec --> build
+  build --> gate: STATUS READY
+  gate --> build: FAIL
+  gate --> review: PASS
+  review --> build: CHANGES
+  review --> approve: all reviewers pass
+  approve --> merging: APPROVE
+  merging --> build: first merge conflict
+  merging --> merged
+  approve --> needs_human: ESCALATE
+  build --> needs_human: BLOCKED
+  gate --> needs_human: FAIL, last round
+  review --> needs_human: CHANGES, last round
+  needs_human --> build: feedback
+  merged --> [*]
+
+  state "needs-info" as needs_info
+  state "needs-human" as needs_human
+```
+
+Any unfinished job can also move to `rejected`, and to `merged` as soon as its pull request is
+merged on GitHub. A round is one build → gate → review pass; a job gets at most `max_rounds` of
+them before it goes to `needs-human`.
 
 ## Install
 
@@ -88,7 +184,21 @@ bun run typecheck
 bun link        # sfkit now runs this checkout
 ```
 
+## Credits
+
+sfkit is largely inspired by
+[software-factory-claude-code-v2](https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code-v2)
+from [zazencodes](https://github.com/zazencodes). The pipeline, the roles of the agents and the
+single orchestrating session all come from there.
+
+sfkit adds:
+
+- a Bun port of the scripts, packaged as a CLI you install once and share across projects;
+- `sfkit init` and its generic templates, so the agents, skill, config and checks belong to each
+  project;
+- the terminal dashboard.
+
 ## License
 
 GPL-3.0-only. sfkit is a Bun port of the zazencodes reference software factory
-(software-factory-claude-code-v2).
+([software-factory-claude-code-v2](https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code-v2)).
