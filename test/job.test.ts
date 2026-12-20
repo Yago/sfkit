@@ -687,8 +687,8 @@ describe("merge", () => {
   })
 })
 
-describe("cost", () => {
-  test("prices each message of the job's subagents once", () => {
+describe("tokens", () => {
+  test("counts each message of the job's subagents once, without cache reads", () => {
     s = setup()
     const job = makeJob(s)
     const dir = join(s.repo, "transcripts", "session-1", "subagents")
@@ -701,8 +701,8 @@ describe("cost", () => {
     const usage = {
       input_tokens: 1_000_000,
       output_tokens: 100_000,
-      cache_creation_input_tokens: 0,
-      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 10_000,
+      cache_read_input_tokens: 50_000_000,
     }
     const msg = (id: string) =>
       JSON.stringify({
@@ -720,8 +720,8 @@ describe("cost", () => {
         msg("m3"),
       ].join("\n")
     )
-    // opus: 1M input × $4 + 0.1M output × $20 = $6 per message, two distinct messages
-    expect(s.factory.costUsd(job)).toBe(12)
+    // 1M input + 0.1M output + 10k cache writes per message, two distinct messages
+    expect(s.factory.tokens(job)).toBe(2_220_000)
   })
 })
 
@@ -780,7 +780,7 @@ describe("robustness", () => {
     expect(s.out[1]).toContain("001-some-feature  #12")
   })
 
-  test("a forked agent's transcript doesn't break the cost", () => {
+  test("a forked agent's transcript doesn't break the token count", () => {
     s = setup()
     const job = makeJob(s)
     const dir = join(s.repo, "transcripts", "session-1", "subagents")
@@ -789,7 +789,7 @@ describe("robustness", () => {
       join(dir, "agent-fork.jsonl"),
       [JSON.stringify({ type: "fork-context-ref" }), "{half a line"].join("\n")
     )
-    expect(s.factory.costUsd(job)).toBe(0)
+    expect(s.factory.tokens(job)).toBe(0)
   })
 
   test("needs-info → intake can run again after GitHub failed", () => {

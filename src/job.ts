@@ -22,6 +22,7 @@ import {
   type Reviewers,
   type Runner,
   findRepo,
+  formatTokens,
   Refused,
   afterFirstLine,
   ensure,
@@ -53,8 +54,8 @@ Usage:
   job reject <job>               any unfinished job → rejected, with your reason (stdin) as rejection.md;
                                  stop the job's agents first
   job agents <job> <json>        record the routed agent set (called by sfkit route)
-  job sync <job>                 refresh reviews, gate and cost from the job's files
-  job summary [<job>...]         table of jobs: issue, stage, PR, cost, time
+  job sync <job>                 refresh reviews, gate and tokens from the job's files
+  job summary [<job>...]         table of jobs: issue, stage, PR, tokens, time
 
 <job> is a job id (004-dark-mode) or an issue number (12).`
 
@@ -115,7 +116,7 @@ export interface Job {
   agents: { reviewers: Reviewers } | null
   gate: string | null
   reviews: Record<string, string>
-  cost_usd: number
+  tokens: number
   started: string
   ended: string | null
 }
@@ -509,19 +510,20 @@ export class Factory {
     this.gh(...args)
   }
 
-  // ---- Cost from Claude Code transcripts ---------------------------------------
+  // ---- Tokens from Claude Code transcripts -------------------------------------
 
   /**
-   * API-equivalent cost of every subagent whose prompt names this job's folder.
+   * Tokens worked by every subagent whose prompt names this job's folder:
+   * input, output and cache writes, all models together. Cache reads are left
+   * out: they run to tens of millions a job and would drown the figure.
    *
    * Claude Code writes each subagent's messages, with model and token usage, to
    * <config>/projects/<project>/<session>/subagents/agent-<id>.jsonl. Every
    * factory prompt starts with `Job folder: <path>`, which ties a transcript to
    * its job across sessions.
    */
-  costUsd(job: Job): number {
+  tokens(job: Job): number {
     const needle = `Job folder: ${this.jobDir(job.id)}/`
-    const prices = this.config.prices_usd_per_mtok
     let total = 0
     if (!existsSync(this.transcripts)) return 0
     for (const session of readdirSync(this.transcripts)) {
@@ -531,7 +533,7 @@ export class Factory {
         if (!/^agent-.*\.jsonl$/.test(name)) continue
         const lines = readFileSync(join(sub, name), "utf8").split("\n")
         if (!lines[0] || !promptText(lines[0]).includes(needle)) continue
-        const usageByMessage = new Map<string, [string, any]>()
+        const usageByMessage = new Map<string, any>()
         for (const line of lines.slice(1)) {
           if (!line.trim()) continue
           let entry
@@ -547,37 +549,19 @@ export class Factory {
             typeof msg === "object" &&
             msg.usage
           ) {
-            usageByMessage.set(msg.id, [msg.model, msg.usage])
+            usageByMessage.set(msg.id, msg.usage)
           }
         }
-        for (const [model, u] of usageByMessage.values()) {
+        for (const u of usageByMessage.values()) {
           const n = (k: string) => (u[k] as number | undefined) ?? 0
-          const tokens =
+          total +=
             n("input_tokens") +
             n("output_tokens") +
-            n("cache_creation_input_tokens") +
-            n("cache_read_input_tokens")
-          if (tokens === 0) continue
-          const p = prices[model]
-          if (!p)
-            throw new Refused(
-              `no price for model ${model} in factory/config.json prices_usd_per_mtok`
-            )
-          const write1h =
-            (u.cache_creation?.ephemeral_1h_input_tokens as
-              number | undefined) ?? 0
-          const write5m = n("cache_creation_input_tokens") - write1h
-          total +=
-            (n("input_tokens") * p.input +
-              n("output_tokens") * p.output +
-              write5m * p.cache_write_5m +
-              write1h * p.cache_write_1h +
-              n("cache_read_input_tokens") * p.cache_read) /
-            1e6
+            n("cache_creation_input_tokens")
         }
       }
     }
-    return Math.round(total * 100) / 100
+    return total
   }
 
   // ---- Sync: fields derived from files -----------------------------------------
@@ -615,7 +599,7 @@ export class Factory {
         }
       }
     }
-    job.cost_usd = this.costUsd(job)
+    job.tokens = this.tokens(job)
     return job
   }
 
@@ -961,7 +945,7 @@ export class Factory {
       agents: null,
       gate: null,
       reviews: {},
-      cost_usd: 0,
+      tokens: 0,
       started: iso(this.now()),
       ended: null,
     }
@@ -1226,7 +1210,7 @@ export class Factory {
   cmdSummary(args: string[]) {
     const jobs = args.length ? args.map((a) => this.peek(a)) : this.snapshot()
     const rows: string[][] = [
-      ["job", "issue", "stage", "round", "pr", "cost", "time"],
+      ["job", "issue", "stage", "round", "pr", "tokens", "time"],
     ]
     for (const j of jobs) {
       this.sync(j) // for display only; the orchestrator owns the saved state
@@ -1236,7 +1220,7 @@ export class Factory {
         j.stage,
         String(j.round),
         j.pr ? `#${j.pr}` : "-",
-        `$${j.cost_usd.toFixed(2)}`,
+        formatTokens(j.tokens),
         this.elapsed(j),
       ])
     }
@@ -1250,8 +1234,8 @@ export class Factory {
           .join("  ")
           .trimEnd()
       )
-    const total = jobs.reduce((s, j) => s + j.cost_usd, 0)
-    this.out(`total $${total.toFixed(2)} (API-equivalent, factory agents only)`)
+    const total = jobs.reduce((s, j) => s + j.tokens, 0)
+    this.out(`total ${formatTokens(total)} tok (factory agents only)`)
   }
 
   /** Dispatch one CLI call. Throws Refused on a refused move or bad arguments. */

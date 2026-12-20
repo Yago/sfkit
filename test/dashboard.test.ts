@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { formatTokens } from "../src/common.ts"
 import {
   board,
   boardColumns,
@@ -36,7 +37,7 @@ function job(over: Partial<Job> = {}): Job {
     stage: "review",
     round: 1,
     issue: 1,
-    cost_usd: 1.5,
+    tokens: 1_500_000,
     started: "2026-01-01T10:00:00Z",
     files: {},
     ...over,
@@ -120,10 +121,22 @@ test("flags the jobs that wait on someone", () => {
   expect(flag(job())).toBeNull()
 })
 
-test("totals running jobs and cost", () => {
-  expect(totals([job(), job({ stage: "merged", cost_usd: 2 })])).toBe(
-    "1 running · $3.50 API-equivalent"
+test("totals running jobs and tokens", () => {
+  expect(totals([job(), job({ stage: "merged", tokens: 2_000_000 })])).toBe(
+    "1 running · 3.5M tok"
   )
+})
+
+test("a job.json from before tokens counts as 0", () => {
+  expect(totals([job({ tokens: undefined })])).toBe("1 running · 0 tok")
+})
+
+test("formats tokens compactly", () => {
+  expect(formatTokens(340)).toBe("340")
+  expect(formatTokens(12_345)).toBe("12k")
+  expect(formatTokens(999_600)).toBe("1.0M")
+  expect(formatTokens(1_234_567)).toBe("1.2M")
+  expect(formatTokens(undefined)).toBe("0")
 })
 
 test("fits 7 columns, 4, or a single list to the terminal width", () => {

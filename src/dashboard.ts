@@ -2,6 +2,7 @@
 // without a terminal; src/dashboard-tui.tsx only draws what these functions return.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
+import { formatTokens } from "./common.ts"
 
 /** Every .md file under dir, as paths relative to it. */
 function markdownFiles(dir: string, prefix = ""): string[] {
@@ -29,7 +30,7 @@ export interface Job {
   pr_url?: string
   intake?: { risk?: string }
   agents?: { reviewers?: Record<string, string> }
-  cost_usd: number
+  tokens?: number
   started: string
   ended?: string
   /** The first line of every .md file in the job's folder. */
@@ -169,8 +170,8 @@ export function board(all: Job[]): {
 
 export function totals(all: Job[]): string {
   const running = all.filter((j) => LIVE.has(j.stage)).length
-  const cost = all.reduce((sum, j) => sum + Number(j.cost_usd), 0)
-  return `${running} running · $${cost.toFixed(2)} API-equivalent`
+  const tokens = all.reduce((sum, j) => sum + (Number(j.tokens) || 0), 0)
+  return `${running} running · ${formatTokens(tokens)} tok`
 }
 
 /** How many board columns fit a terminal this wide: all 7, 4 that wrap, or a single list. */

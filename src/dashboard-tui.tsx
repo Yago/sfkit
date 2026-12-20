@@ -16,7 +16,7 @@ import {
 import { existsSync, readFileSync, watch } from "node:fs"
 import { join } from "node:path"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { findRepo } from "./common.ts"
+import { findRepo, formatTokens } from "./common.ts"
 import {
   board,
   boardColumns,
@@ -241,7 +241,7 @@ function Card({
             {risk}{" "}
           </span>
         ) : null}
-        <span>${Number(job.cost_usd).toFixed(2)} </span>
+        <span>{formatTokens(job.tokens)} tok </span>
         <span>{elapsed(job)}</span>
       </text>
       {human ? (
@@ -416,8 +416,8 @@ function Drawer(props: {
         <box flexDirection="column" flexGrow={1} flexShrink={1}>
           <text fg={C.faint}>
             {job.id} · {job.stage}
-            {job.round ? ` · round ${job.round}` : ""} · $
-            {Number(job.cost_usd).toFixed(2)} · {elapsed(job)}
+            {job.round ? ` · round ${job.round}` : ""} ·{" "}
+            {formatTokens(job.tokens)} tok · {elapsed(job)}
           </text>
           <text fg={C.text}>
             <strong>{job.title}</strong>

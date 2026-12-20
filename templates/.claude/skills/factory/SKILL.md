@@ -44,7 +44,7 @@ through the scripts, with one exception: the pull after a merge (see
 **Advancing a job**). `factory/jobs/` is gitignored runtime state.
 
 ```
-<repo>/factory/config.json                     concurrency, rounds, labels, routing, prices
+<repo>/factory/config.json                     concurrency, rounds, labels, routing
 <repo>/factory/checks.sh                       the repo's checks; the gate runs it
 sfkit job                                     the only writer of job.json
 sfkit gate                                    runs checks.sh in a worktree → round-N/checks.md
@@ -81,7 +81,7 @@ Job: <id>. Job folder: <repo>/factory/jobs/<id>/. Main checkout: <repo>. Worktre
 ```
 
 `<header>` below means that line. Keep `Job folder: <path>/` exactly as shown:
-the job's cost is found by that string.
+the job's token count is found by that string.
 
 Agents that open pages get ports. With `n` the job number (`004` → 4), the
 builder gets `5200 + 10n`, `reviewer-ux` `5201 + 10n` and `reviewer-ui`
@@ -223,7 +223,7 @@ what they want and act on it. Every change of state still goes through the
 scripts. When it isn't clear which job they mean, or whether it's feedback or a
 new feature, ask.
 
-- **A question** (status, cost, why a job escalated, what a reviewer said):
+- **A question** (status, tokens, why a job escalated, what a reviewer said):
   answer from `sfkit job summary`, `job.json` and the job's files. Here
   you may read a file in full when the answer is in it.
 - **What needs them**: run `sfkit job queue`. For each `wait` line, say

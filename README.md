@@ -125,7 +125,7 @@ sfkit init
 It copies the generic templates without overwriting anything the project already has:
 
 - `factory/config.json`: concurrency, rounds, base branch, merge method, labels, reviewer routing,
-  protected paths, ports, prices, and the `sfkit` version range the project accepts;
+  protected paths, ports, and the `sfkit` version range the project accepts;
 - `factory/checks.sh`: the project's checks, which the gate runs;
 - `.claude/agents/`: intake, spec-writer, builder, approver and the code, security, ux and ui
   reviewers;

@@ -85,7 +85,7 @@ export function makeJob(s: Setup, patch: Partial<Job> = {}): Job {
     agents: null,
     gate: null,
     reviews: {},
-    cost_usd: 0,
+    tokens: 0,
     started: "2026-12-14T09:00:00Z",
     ended: null,
     ...patch,

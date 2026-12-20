@@ -29,13 +29,15 @@ export interface Config {
   first_review_reviewers?: Reviewers
   protected_paths: string[]
   ports: { base: number; step: number }
-  prices_usd_per_mtok: Record<
-    string,
-    Record<
-      "input" | "output" | "cache_write_5m" | "cache_write_1h" | "cache_read",
-      number
-    >
-  >
+}
+
+/** A token count at a glance: 340, 12k, 1.2M. Anything not a number reads as 0. */
+export function formatTokens(n: unknown): string {
+  const v = Number(n)
+  if (!Number.isFinite(v) || v < 0) return "0"
+  if (v < 1000) return String(Math.round(v))
+  const k = Math.round(v / 1000)
+  return k < 1000 ? `${k}k` : `${(v / 1e6).toFixed(1)}M`
 }
 
 export interface RunResult {
