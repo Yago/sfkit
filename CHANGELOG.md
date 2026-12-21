@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+### Added
+- `sfkit coderabbit <job-id> [--timeout <seconds>]`: waits until CodeRabbit's check run on the
+  job's PR head has completed, then prints `CODERABBIT: DONE <sha>`, or `CODERABBIT: ABSENT <sha>`
+  after the timeout (570 s by default).
+- `templates/optional/`: kit files a project opts into, which `sfkit init` never seeds. The first is
+  `.claude/agents/reviewer-coderabbit.md`, the agent that waits for CodeRabbit's review and
+  triages its comments; the README's CodeRabbit section says how to add it.
+
 ## [0.3.0] - 2026-12-21
 ### Added
 - The approver has a third verdict, `CHANGES`: `approve → build` sends a defect back to the
@@ -60,7 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A check that the installed sfkit falls within the `sfkit` version range in `config.json`.
 - An API-equivalent cost per job, computed from Claude Code transcripts.
 
-[Unreleased]: https://github.com/Yago/sfkit/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Yago/sfkit/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Yago/sfkit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Yago/sfkit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Yago/sfkit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Yago/sfkit/releases/tag/v0.1.0
