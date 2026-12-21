@@ -174,6 +174,7 @@ sfkit job <command> …     the only writer of factory/jobs/<id>/job.json
 sfkit gate <job-id>       run factory/checks.sh in the job's worktree
 sfkit gate --hook         the builder's Stop hook: one nudge when checks.sh fails
 sfkit route <job>         risk + surfaces → the job's reviewers
+sfkit coderabbit <job-id> wait for CodeRabbit's review of the job's PR (see CodeRabbit below)
 ```
 
 sfkit works from the repository around the current directory. From a job's worktree, it uses the
@@ -189,9 +190,18 @@ to `config.json`:
 "first_review_reviewers": { "coderabbit": "sonnet" }
 ```
 
-Its agent, `.claude/agents/reviewer-coderabbit.md`, is the project's. With a first-review reviewer
+and copy its agent from sfkit's optional templates, which `sfkit init` doesn't seed:
+
+```bash
+cp "$(dirname "$(readlink -f "$(command -v sfkit)")")/../templates/optional/.claude/agents/reviewer-coderabbit.md" .claude/agents/
+```
+
+Then replace its `TODO(sfkit)` markers, as for the rest of the kit. With a first-review reviewer
 configured, the draft PR becomes ready once it first passes the gate, since CodeRabbit only
-reviews ready PRs.
+reviews ready PRs. The agent then runs `sfkit coderabbit <job-id>`, which polls the check runs of
+the PR's head commit until CodeRabbit's has completed and prints `CODERABBIT: DONE <sha>`, or
+`CODERABBIT: ABSENT <sha>` after 570 s (`--timeout <seconds>` to change it), so that a Bash call
+with a 10-minute limit returns.
 
 ## Develop
 

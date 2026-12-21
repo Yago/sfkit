@@ -24,6 +24,8 @@ test("copies every template, fills config.json, and ignores the factory's own fi
   expect(r.created).toContain("factory/config.json")
   expect(r.created).toContain(".claude/agents/builder.md")
   expect(r.created).toContain(".claude/skills/factory/SKILL.md")
+  expect(r.created.filter((f) => f.startsWith("optional/"))).toEqual([])
+  expect(existsSync(join(repo, "optional"))).toBe(false)
   const config = JSON.parse(
     readFileSync(join(repo, "factory/config.json"), "utf8")
   )
