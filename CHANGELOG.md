@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- The README shows the dashboard: the board, and a job's drawer.
+- `bun scripts/demo.ts` writes a made-up project with jobs at every stage, to run the dashboard
+  on without a real factory. The screenshots come from it.
 
 ## [0.4.2] - 2026-12-21
 ### Changed

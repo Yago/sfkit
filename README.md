@@ -11,6 +11,8 @@ A software factory for [Claude Code](https://claude.com/claude-code). It takes t
 labeled `factory` through intake → spec → build → gate → review → approve, one pull request per
 issue, and shows the jobs on a terminal dashboard.
 
+![The sfkit dashboard: jobs in spec, build and review, one waiting on a human, and finished ones](https://raw.githubusercontent.com/Yago/sfkit/main/assets/dashboard-board.png)
+
 sfkit is the factory's engine: the commands that hold each job's state and refuse illegal moves.
 The agents, the orchestrating skill, the configuration and the checks belong to each project.
 `sfkit init` gives you generic ones to start from.
@@ -167,6 +169,8 @@ sfkit dashboard
 Arrows or `hjkl` move between jobs, Enter opens a job's files in a drawer, `o` opens its pull
 request, Esc closes the drawer, `q` quits. The mouse works where the terminal passes it on.
 
+![A job's drawer: its files by round, and a code review's verdict, summary and findings](https://raw.githubusercontent.com/Yago/sfkit/main/assets/dashboard-job.png)
+
 The skill and the agents call the engine's commands themselves:
 
 ```text
@@ -216,6 +220,9 @@ bun test
 bun run typecheck
 bun link        # sfkit now runs this checkout
 ```
+
+`bun scripts/demo.ts` writes a made-up project with jobs at every stage and prints its folder: run
+`sfkit dashboard` there to see the board without a real factory, as in the screenshots above.
 
 ## Credits
 
