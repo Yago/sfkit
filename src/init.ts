@@ -8,7 +8,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, sep as pathSep } from "node:path"
 import pkg from "../package.json" with { type: "json" }
 import {
   Refused,
@@ -56,6 +56,8 @@ export function init(opts: {
   const skipped: string[] = []
 
   for (const file of filesUnder(templates)) {
+    // optional/ holds opt-in kit files (the README says how to add each); init never seeds them.
+    if (file.startsWith(`optional${pathSep}`)) continue
     const target = join(repo, file)
     if (existsSync(target)) {
       skipped.push(file)

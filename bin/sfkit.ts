@@ -19,6 +19,7 @@ usage:
   sfkit job <command> …         the only writer of factory/jobs/<id>/job.json (sfkit job, for its commands)
   sfkit gate <job-id> …         run factory/checks.sh in a job's worktree
   sfkit route <job>             risk + surfaces → the job's reviewers
+  sfkit coderabbit <job-id> …   wait for CodeRabbit's review of a job's PR
   sfkit --version`
 
 /**
@@ -49,18 +50,23 @@ function guard(args: string[]) {
 
 const [command, ...args] = process.argv.slice(2)
 /** The engine's commands, each loaded only when it runs. */
-const ENGINE: Record<string, () => Promise<{ cli(argv: string[]): void }>> = {
+const ENGINE: Record<
+  string,
+  () => Promise<{ cli(argv: string[]): void | Promise<void> }>
+> = {
   job: () => import("../src/job.ts"),
   gate: () => import("../src/gate.ts"),
   route: () => import("../src/route.ts"),
+  coderabbit: () => import("../src/coderabbit.ts"),
 }
 
 switch (command) {
   case "job":
   case "gate":
   case "route":
+  case "coderabbit":
     guard(args)
-    ;(await ENGINE[command]!()).cli(args)
+    await (await ENGINE[command]!()).cli(args)
     break
   case "dashboard":
     guard(["dashboard"])
