@@ -87,10 +87,11 @@ stateDiagram-v2
   review --> build: CHANGES
   review --> approve: all reviewers pass
   approve --> merging: APPROVE
+  approve --> build: CHANGES
   merging --> build: first merge conflict
   merging --> merged
   merging --> needs_human: gate, merge or second conflict
-  approve --> needs_human: ESCALATE
+  approve --> needs_human: ESCALATE, human paths, or CHANGES in the last round
   build --> needs_human: BLOCKED
   gate --> needs_human: FAIL, last round
   review --> needs_human: CHANGES, last round
@@ -105,6 +106,13 @@ Any unfinished job can also move to `rejected`, and to `merged` as soon as its p
 merged on GitHub. A round is one build → gate → review pass; a job gets at most `max_rounds` of
 them before it goes to `needs-human`. Two things add to that budget: a first merge conflict gives
 one extra round, and feedback on a `needs-human` job starts a fresh budget.
+
+The factory hands a job to a human only for a decision it can't make itself. The approver sends a
+defect back to the builder (`CHANGES`) instead of escalating it, and escalates only a risk or a
+choice it can name. Two things keep that safe. `human_paths` in `config.json` lists the paths
+whose changes a human always decides on: the factory never merges a job that touches one, whatever
+the approver says. And an approval can carry a **notice**: what a human should read after the
+merge, posted on the PR and flagged on the dashboard, with nothing waiting on it.
 
 Each round's `build.md` and `decision.md` move into its `round-<N>/` folder when the next round
 starts, so a move is only ever justified by a file written in the job's current round.
@@ -134,7 +142,7 @@ sfkit init
 It copies the generic templates without overwriting anything the project already has:
 
 - `factory/config.json`: concurrency, rounds, base branch, merge method, labels, reviewer routing,
-  protected paths, ports, and the `sfkit` version range the project accepts;
+  protected paths, human paths, ports, and the `sfkit` version range the project accepts;
 - `factory/checks.sh`: the project's checks, which the gate runs;
 - `.claude/agents/`: intake, spec-writer, builder, approver and the code, security, ux and ui
   reviewers;

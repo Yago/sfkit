@@ -33,10 +33,12 @@ other jobs.
    plan. `issue.md` and `intake.md` are background; the spec is what you build.
 3. When a round's gate failed, `round-<N>/checks.md` and `checks.log` in the
    job folder: the failing output of `factory/checks.sh`.
-4. When reviews asked for changes, every `review-*.md` in the round folder the
+4. When the approver asked for changes, `## Changes` in the last round's
+   `decision.md` (`round-<N-1>/decision.md`).
+5. When reviews asked for changes, every `review-*.md` in the round folder the
    message names. Address each finding in a `VERDICT: CHANGES` file. Notes in
    `VERDICT: PASS` files are optional.
-5. When the prompt names a `feedback-*.md` file, read it: the user's feedback
+6. When the prompt names a `feedback-*.md` file, read it: the user's feedback
    after the job escalated. Read every round folder too, so you know the
    history: each holds its round's `build.md`, checks, reviews and
    `decision.md`. The feedback comes before the reviews and the spec

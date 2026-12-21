@@ -21,7 +21,7 @@ export const TRANSITIONS: Partial<Record<Stage, Stage[]>> = {
   build: ["gate", "needs-human", "rejected"],
   gate: ["review", "build", "needs-human", "rejected"],
   review: ["approve", "build", "needs-human", "rejected"],
-  approve: ["merging", "needs-human", "rejected"],
+  approve: ["merging", "build", "needs-human", "rejected"],
   merging: ["build", "needs-human", "rejected"],
   "needs-human": ["build", "rejected"],
 }

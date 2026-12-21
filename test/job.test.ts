@@ -364,6 +364,51 @@ describe("advance", () => {
     expect(adv(job, "merging").stage).toBe("merging")
   })
 
+  test("approve → build needs the approver's CHANGES and opens the next round", () => {
+    s = setup()
+    const job = makeJob(s, {
+      stage: "approve",
+      round: 1,
+      agents: reviewers,
+      pr: 42,
+    })
+    write(s, job, "decision.md", "APPROVE\n")
+    expect(() => adv(job, "build")).toThrow(
+      "decision.md starts with 'APPROVE', not CHANGES"
+    )
+    write(s, job, "decision.md", "CHANGES\n\n## Why\nCriterion 2 isn't met.\n")
+    expect(() => adv(job, "needs-human")).toThrow("round 1 of 3: go to build")
+    const next = adv(job, "build")
+    expect(next.round).toBe(2)
+    expect(
+      readFileSync(
+        join(s.factory.jobDir(job.id), "round-1", "decision.md"),
+        "utf8"
+      )
+    ).toContain("Criterion 2")
+  })
+
+  test("the approver's CHANGES in the last round escalate with its findings", () => {
+    s = setup()
+    const job = makeJob(s, {
+      stage: "approve",
+      round: 3,
+      agents: reviewers,
+      pr: 42,
+    })
+    write(s, job, "decision.md", "CHANGES\n\n## Why\nCriterion 2 isn't met.\n")
+    s.fake.json("gh pr view 42 --json isDraft", { isDraft: false })
+    expect(() => adv(job, "build")).toThrow("round 3 of 3: go to needs-human")
+    expect(adv(job, "needs-human").stage).toBe("needs-human")
+    const decision = readFileSync(
+      join(s.factory.jobDir(job.id), "decision.md"),
+      "utf8"
+    )
+    expect(decision.startsWith("ESCALATE\n")).toBe(true)
+    expect(decision).toContain("the last allowed round")
+    expect(decision).toContain("Criterion 2 isn't met.")
+  })
+
   test("needs-human → build only through newer feedback, with a fresh round budget", () => {
     s = setup()
     const job = makeJob(s, {
@@ -637,6 +682,68 @@ describe("merge", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order)
     expect(s.factory.load(job.id).stage).toBe("merged")
     expect(s.out).toEqual(["001-some-feature: merged PR #42"])
+  })
+
+  test("an approved job that touches human paths goes to a human, with the approver's advice", () => {
+    s = setup({ human_paths: ["db/migrations/*"] })
+    const job = makeJob(s, {
+      stage: "approve",
+      round: 1,
+      agents: reviewers,
+      pr: 42,
+    })
+    write(s, job, "decision.md", "APPROVE\n\n## Why\nThe migration is sound.\n")
+    s.fake
+      .on("git diff --name-status -z origin/main...HEAD", {
+        stdout: "A\0db/migrations/004.sql\0M\0src/app.ts\0",
+      })
+      .json("gh pr view 42 --json isDraft", { isDraft: true })
+    expect(() => adv(job, "merging")).toThrow(
+      "the branch touches human paths (A db/migrations/004.sql)"
+    )
+    s.factory.cmdMerge(job)
+    expect(s.factory.load(job.id).stage).toBe("needs-human")
+    expect(s.fake.called("gh pr merge")).toHaveLength(0)
+    const comment = s.fake.called("gh pr comment 42")[0]!
+    expect(comment).toContain("- `A db/migrations/004.sql`")
+    expect(comment).toContain("The migration is sound.")
+    expect(s.out).toEqual([
+      "001-some-feature: needs-human: touches human paths: A db/migrations/004.sql",
+    ])
+  })
+
+  test("an approval with a Notice merges, posts it on the PR and marks the job", () => {
+    s = setup()
+    const job = makeJob(s, {
+      stage: "approve",
+      round: 1,
+      agents: reviewers,
+      pr: 42,
+    })
+    write(
+      s,
+      job,
+      "decision.md",
+      "APPROVE\n\n## Why\nFine.\n\n## Notice\n- The empty state copy is a guess.\n"
+    )
+    s.fake
+      .json("gh pr view 42 --json state", { state: "OPEN" })
+      .json("gh pr view 42 --json isDraft", { isDraft: false })
+    s.fake.on("gh pr merge", () => {
+      s.fake.json("gh pr view 42 --json state", { state: "MERGED" })
+      return {}
+    })
+    s.factory.cmdMerge(job)
+    const merged = s.factory.load(job.id)
+    expect(merged.stage).toBe("merged")
+    expect(merged.notice).toBe(true)
+    const comments = s.fake.called("gh pr comment 42")
+    expect(comments).toHaveLength(1)
+    expect(comments[0]).toContain("Factory: merged, with a notice")
+    expect(comments[0]).toContain("The empty state copy is a guess.")
+    s.out.length = 0
+    s.factory.cmdSummary([job.id])
+    expect(s.out[1]).toContain("merged (notice)")
   })
 
   test("a first conflict with main sends the job back to the builder, off budget", () => {

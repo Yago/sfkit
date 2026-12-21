@@ -28,6 +28,11 @@ export interface Config {
   /** Reviewers every job gets, in its first review round only (CodeRabbit's triage). */
   first_review_reviewers?: Reviewers
   protected_paths: string[]
+  /**
+   * Paths whose changes a human always decides on: a job that touches one is never merged by
+   * the factory. Same fnmatch patterns as protected_paths; absent means none.
+   */
+  human_paths?: string[]
   ports: { base: number; step: number }
 }
 

@@ -35,6 +35,7 @@ import {
   sfkit,
   verdictOf,
 } from "./common.ts"
+import { protectedChanges } from "./gate.ts"
 import { JobLocks } from "./lock.ts"
 import {
   type Stage,
@@ -57,7 +58,8 @@ Usage:
   job create <issue>             new job for an open, unblocked \`factory\` issue; prints the job id
   job advance <job> <stage>      move a job to <stage>, or refuse
   job merge <job>                APPROVE → sync with the base branch, gate, merge the PR;
-                                 a first conflict goes back to build, off budget
+                                 a first conflict goes back to build, off budget; a change
+                                 to config.json \`human_paths\` goes to needs-human instead
   job feedback <job>             needs-human → build with a fresh round budget, with your feedback
                                  (stdin) as feedback-<k>.md; without a free slot the feedback
                                  waits and \`queue\` resumes the job later
@@ -97,6 +99,10 @@ export interface Job {
   conflict_round_used?: boolean
   /** The round the job first entered review: first_review_reviewers review only that one. */
   first_review?: number
+  /** The config.json human_paths the job's branch touched when it reached approve. */
+  human_paths?: string[]
+  /** Whether the job merged with a Notice: something a human should read after the merge. */
+  notice?: boolean
   intake: Intake | null
   agents: { reviewers: Reviewers } | null
   /** The GATE: value of the current round's checks.md, as written. */
@@ -460,6 +466,37 @@ export class Factory {
     writeFileSync(this.file(job, "decision.md"), `ESCALATE\n\n## Why\n${why}\n`)
   }
 
+  /**
+   * The changes on the job's branch that match config.json human_paths, as `<status> <path>`:
+   * the factory never merges those itself.
+   */
+  humanChanges(job: Job): string[] {
+    const patterns = this.config.human_paths ?? []
+    if (!patterns.length) return []
+    return protectedChanges(
+      this.git(job, [
+        "diff",
+        "--name-status",
+        "-z",
+        `origin/${this.base}...HEAD`,
+      ]).stdout,
+      patterns
+    )
+  }
+
+  /**
+   * Turn the approver's decision.md into an escalation the engine makes, keeping what the
+   * approver wrote below the reason.
+   */
+  private escalateDecision(job: Job, why: string) {
+    const path = this.file(job, "decision.md")
+    const rest = afterFirstLine(readFileSync(path, "utf8"))
+    writeFileSync(
+      path,
+      `ESCALATE\n\n## Why the factory stopped\n${why}\n${rest ? `\n${rest}\n` : ""}`
+    )
+  }
+
   prState(job: Job): string {
     return this.ghJson<{ state: string }>(
       "pr",
@@ -560,6 +597,17 @@ export class Factory {
     ensure(job.pr && this.prState(job) === "MERGED", "the PR isn't merged")
     if (job.stage === "needs-human")
       this.label("issue", job.issue, { remove: this.labels.needs_human })
+    // A person may merge mid-round: only the approval of this round carries a Notice.
+    const decision = this.file(job, "decision.md")
+    if (job.stage !== "merging" || firstLine(decision) !== "APPROVE") return
+    const notice = section(decision, "Notice")
+    if (!notice) return
+    this.comment(
+      "pr",
+      job.pr,
+      `### Factory: merged, with a notice\n\n${notice}`
+    )
+    job.notice = true
   }
 
   /** → rejected by a person, with rejection.md (`job reject`). */
@@ -732,17 +780,48 @@ export class Factory {
     const changes = Object.entries(job.reviews)
       .filter(([, v]) => v === "CHANGES")
       .map(([r]) => r)
-    if (stage === "approve")
-      return ensure(
-        !changes.length,
-        `reviews want CHANGES: ${changes.join(", ")}`
-      )
+    if (stage === "approve") {
+      ensure(!changes.length, `reviews want CHANGES: ${changes.join(", ")}`)
+      job.human_paths = this.humanChanges(job)
+      return
+    }
     ensure(changes.length, "every review passed")
     this.failRound(
       job,
       stage,
       `Review rounds exhausted. Outstanding CHANGES in round-${job.round}/ from: ${changes.join(", ")}.`
     )
+  }
+
+  /** approve → merging | build | needs-human, as the approver's decision.md says. */
+  private leaveApprove(job: Job, stage: Stage) {
+    const verdict = firstLine(this.file(job, "decision.md"))
+    if (stage === "merging") {
+      this.requireFirstLine(job, "decision.md", "APPROVE")
+      const human = this.humanChanges(job)
+      return ensure(
+        !human.length,
+        `the branch touches human paths (${human.join(", ")}): run sfkit job merge ${job.id}`
+      )
+    }
+    // An approver's CHANGES is a failed round like a reviewer's: build, or needs-human
+    // when it was the last round allowed.
+    if (verdict === "CHANGES" || stage === "build") {
+      this.requireFirstLine(job, "decision.md", "CHANGES")
+      const last = job.round >= job.round_limit
+      ensure(
+        last === (stage === "needs-human"),
+        `round ${job.round} of ${job.round_limit}: go to ${last ? "needs-human" : "build"}`
+      )
+      if (last)
+        this.escalateDecision(
+          job,
+          `The approver asked for changes in round ${job.round}, the last allowed round.`
+        )
+      else this.nextRound(job)
+      return
+    }
+    this.requireFirstLine(job, "decision.md", "ESCALATE")
   }
 
   /** merging → build: one extra round to resolve a conflict with the base. */
@@ -806,12 +885,7 @@ export class Factory {
       else this.escalateBlockedBuild(job)
     } else if (old === "gate") this.leaveGate(job, stage)
     else if (old === "review") this.leaveReview(job, stage)
-    else if (old === "approve")
-      this.requireFirstLine(
-        job,
-        "decision.md",
-        stage === "merging" ? "APPROVE" : "ESCALATE"
-      )
+    else if (old === "approve") this.leaveApprove(job, stage)
     else if (old === "merging") {
       if (stage === "build") this.startConflictRound(job)
       else this.requireFirstLine(job, "decision.md", "ESCALATE")
@@ -996,7 +1070,25 @@ export class Factory {
 
   cmdMerge(job: Job) {
     this.sync(job)
-    if (job.stage === "approve") this.save(this.advance(job, "merging"))
+    if (job.stage === "approve") {
+      const human =
+        firstLine(this.file(job, "decision.md")) === "APPROVE"
+          ? this.humanChanges(job)
+          : []
+      if (human.length) {
+        this.escalateDecision(
+          job,
+          "The approver would merge this, but it changes paths a human always decides on " +
+            `(\`human_paths\` in factory/config.json):\n\n${human.map((h) => `- \`${h}\``).join("\n")}`
+        )
+        this.save(this.advance(job, "needs-human"))
+        this.out(
+          `${job.id}: needs-human: touches human paths: ${human.join(", ")}`
+        )
+        return
+      }
+      this.save(this.advance(job, "merging"))
+    }
     if (job.stage !== "merging")
       throw new Refused(`${job.id} is in ${job.stage}, not approve or merging`)
     if (job.pr && this.prState(job) === "MERGED") {
@@ -1132,7 +1224,7 @@ export class Factory {
       rows.push([
         j.id,
         `#${j.issue}`,
-        j.stage,
+        j.notice ? `${j.stage} (notice)` : j.stage,
         String(j.round),
         j.pr ? `#${j.pr}` : "-",
         formatTokens(j.tokens),

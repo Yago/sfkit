@@ -141,6 +141,11 @@ test("flags the jobs that wait on someone", () => {
     text: "asked author",
     tone: "wait",
   })
+  expect(flag(job({ stage: "merged", notice: true }))).toEqual({
+    text: "notice",
+    tone: "wait",
+  })
+  expect(flag(job({ stage: "merged" }))).toBeNull()
   expect(flag(job())).toBeNull()
 })
 

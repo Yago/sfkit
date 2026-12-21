@@ -136,6 +136,14 @@ and tell the user what differs in a way that matters. Never overwrite it.
    - \`surface_reviewers\`: drop \`ui\` (\`ux\` and \`ui\` reviewers) if the project
      has no user interface; add the project's own surfaces if it has any, each
      with its \`.claude/agents/reviewer-<name>.md\`.
+   - \`human_paths\`: the paths whose changes a human must always decide on,
+     because a bad merge there is hard to undo (production data migrations,
+     deploy and release workflows, auth or payment code, security rules). A job
+     that touches one is never merged by the factory. Same patterns as
+     \`protected_paths\`. Propose a short list from what you read, and ask the
+     user before writing it: every entry costs them a manual review, so leave
+     out what the checks and the reviewers already cover. An empty list is a
+     valid answer.
    - \`ports.base\`: the builder and the UI reviewers run dev servers on
      \`base + 10n\`, \`+1\`, \`+2\`; keep that range clear of the dev server's
      default port.

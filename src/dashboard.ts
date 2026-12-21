@@ -35,6 +35,8 @@ export interface Job {
   tokens?: number
   started: string
   ended?: string
+  /** Whether the job merged with a Notice for a human to read. */
+  notice?: boolean
   /** The first line of every .md file in the job's folder. */
   files: Record<string, string>
 }
@@ -139,6 +141,8 @@ export function flag(
   if (job.stage === "needs-human") return { text: "your call", tone: "human" }
   if (job.stage === "needs-info") return { text: "asked author", tone: "wait" }
   if (job.stage === "rejected") return { text: "rejected", tone: "wait" }
+  if (job.stage === "merged" && job.notice)
+    return { text: "notice", tone: "wait" }
   return null
 }
 

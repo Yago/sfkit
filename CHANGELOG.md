@@ -7,7 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The approver has a third verdict, `CHANGES`: `approve → build` sends a defect back to the
+  builder for a full round instead of escalating it. In the last round allowed, the job goes to
+  `needs-human` with the approver's findings.
+- `human_paths` in `factory/config.json`: the paths whose changes a human always decides on.
+  `sfkit job merge` never merges a job that touches one: it moves it to `needs-human` with the
+  approver's decision as advice. `job.json` lists the touched paths for the approver.
+- Notices: a `## Notice` section in an approving `decision.md` is posted on the merged PR, and the
+  job shows as `notice` on the dashboard and `merged (notice)` in `sfkit job summary`.
+- `docs/adr/`: why sfkit is a global CLI, and how the factory decides when to escalate.
+
 ### Changed
+
+- The `approver` template no longer escalates by category (a new dependency, a CI change, a schema
+  migration…). It escalates a risk or a choice it can name, sends fixable defects back to the
+  builder, and merges cheap-to-reverse product assumptions with a notice.
+- Project kits seeded earlier keep working unchanged: without `human_paths` nothing is held back,
+  and their approver never says `CHANGES`. To get the new behaviour, take from the templates:
+  `.claude/agents/approver.md` (the Decide and Notice sections and the `decision.md` template),
+  the `CHANGES` step and the `job merge` paragraph of `.claude/skills/factory/SKILL.md`, step 4 of
+  the builder's reading list in `.claude/agents/builder.md`, the Assumptions line of
+  `.claude/agents/spec-writer.md`, and add `"human_paths": []` to `factory/config.json`.
 
 - Each round's `build.md` and `decision.md` move into its `round-<N>/` folder when the next round
   starts. Project kits seeded earlier should take the matching wording from the `builder` agent
