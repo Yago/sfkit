@@ -39,10 +39,11 @@ other jobs.
    message names. Address each finding in a `VERDICT: CHANGES` file. Notes in
    `VERDICT: PASS` files are optional. When a finding names a review thread
    on the PR (a comment id and a thread id), answer that thread once your fix
-   is pushed, in one line saying what you changed, then resolve it:
+   is pushed, in one line naming the commit and what you changed
+   (`Fixed in <sha>: <what you changed>`), then resolve it:
 
    ```bash
-   gh api -X POST repos/{owner}/{repo}/pulls/<pr>/comments/<comment id>/replies -f body="<what you changed>"
+   gh api -X POST repos/{owner}/{repo}/pulls/<pr>/comments/<comment id>/replies -f body="Fixed in <sha>: <what you changed>"
    gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<thread id>"}){thread{isResolved}}}'
    ```
 6. When the prompt names a `feedback-*.md` file, read it: the user's feedback
