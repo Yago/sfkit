@@ -1,5 +1,4 @@
 # Changelog
-
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
@@ -7,8 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-21
 ### Added
-
 - The approver has a third verdict, `CHANGES`: `approve → build` sends a defect back to the
   builder for a full round instead of escalating it. In the last round allowed, the job goes to
   `needs-human` with the approver's findings.
@@ -20,7 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/adr/`: why sfkit is a global CLI, and how the factory decides when to escalate.
 
 ### Changed
-
 - The `approver` template no longer escalates by category (a new dependency, a CI change, a schema
   migration…). It escalates a risk or a choice it can name, sends fixable defects back to the
   builder, and merges cheap-to-reverse product assumptions with a notice.
@@ -30,7 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `CHANGES` step and the `job merge` paragraph of `.claude/skills/factory/SKILL.md`, step 4 of
   the builder's reading list in `.claude/agents/builder.md`, the Assumptions line of
   `.claude/agents/spec-writer.md`, and add `"human_paths": []` to `factory/config.json`.
-
 - Each round's `build.md` and `decision.md` move into its `round-<N>/` folder when the next round
   starts. Project kits seeded earlier should take the matching wording from the `builder` agent
   and the `/factory` skill templates.
@@ -38,7 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sfkit route` takes an issue number as well as a job id.
 
 ### Fixed
-
 - An approval or a `STATUS: READY` from an earlier round no longer justifies a move in a later
   one: the round after a merge conflict needs its own build report and its own approval.
 - `merging → needs-human` is refused unless `decision.md` is an escalation.
@@ -48,15 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `/factory` skill and the dashboard leave first-review reviewers out of later rounds.
 
 ## [0.2.0] - 2026-12-20
-
 ### Changed
-
 - ♻️ Replace API cost with token counts
 
 ## [0.1.0] - 2026-12-17
-
 ### Added
-
 - `sfkit job`, the only writer of `job.json`: queue, create, advance, merge, feedback, reject,
   agents, sync and summary. It takes each `factory`-labeled issue through intake → spec → build →
   gate → review → approve → merge, and refuses any move the job's files do not justify.
@@ -68,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A check that the installed sfkit falls within the `sfkit` version range in `config.json`.
 - An API-equivalent cost per job, computed from Claude Code transcripts.
 
-[Unreleased]: https://github.com/Yago/sfkit/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Yago/sfkit/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Yago/sfkit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Yago/sfkit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Yago/sfkit/releases/tag/v0.1.0
