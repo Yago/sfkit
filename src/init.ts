@@ -1,13 +1,11 @@
-// sfkit init: copy the generic templates into a project, never over an existing file, then
-// hand over to an agent with a prompt (printed, and written to factory/SETUP.md) that adapts them.
+// sfkit init: seed a project's kit from the generic templates, never over an existing file, then
+// hand over to an agent with a prompt (printed, and written to factory/SETUP.md) that adapts it.
 import {
   appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
-  statSync,
   writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
@@ -15,6 +13,7 @@ import pkg from "../package.json" with { type: "json" }
 import {
   Refused,
   exitWith,
+  filesUnder,
   findRepo,
   realRunner,
   type Runner,
@@ -22,18 +21,6 @@ import {
 
 export const TEMPLATES = join(import.meta.dir, "../templates")
 const IGNORED = ["factory/jobs/", "factory/SETUP.md", ".worktrees/"]
-
-/** Every file under dir, as paths relative to it. */
-function files(dir: string): string[] {
-  return readdirSync(dir)
-    .sort()
-    .flatMap((name) => {
-      const path = join(dir, name)
-      return statSync(path).isDirectory()
-        ? files(path).map((f) => join(name, f))
-        : [name]
-    })
-}
 
 /** The branch PRs target: origin's default branch, else the current one, else main. */
 export function baseBranch(repo: string, run: Runner = realRunner): string {
@@ -68,7 +55,7 @@ export function init(opts: {
   const created: string[] = []
   const skipped: string[] = []
 
-  for (const file of files(templates)) {
+  for (const file of filesUnder(templates)) {
     const target = join(repo, file)
     if (existsSync(target)) {
       skipped.push(file)
@@ -109,7 +96,7 @@ export function init(opts: {
 const list = (items: string[]) =>
   items.length ? items.map((f) => `- \`${f}\``).join("\n") : "- (none)"
 
-/** The prompt an agent follows to adapt the templates to the project. */
+/** The prompt an agent follows to adapt the freshly seeded project kit to the project. */
 export function setupPrompt(o: {
   created: string[]
   skipped: string[]
@@ -119,7 +106,7 @@ export function setupPrompt(o: {
 }): string {
   return `# Set up the software factory (sfkit ${o.version})
 
-\`sfkit init\` copied generic templates into this repository. Adapt them to this
+\`sfkit init\` seeded this repository's project kit from generic templates. Adapt it to this
 project, so \`/factory run\` can build its GitHub issues. Don't build any feature
 and don't commit unless the user asks.
 
@@ -149,6 +136,14 @@ and tell the user what differs in a way that matters. Never overwrite it.
    - \`surface_reviewers\`: drop \`ui\` (\`ux\` and \`ui\` reviewers) if the project
      has no user interface; add the project's own surfaces if it has any, each
      with its \`.claude/agents/reviewer-<name>.md\`.
+   - \`human_paths\`: the paths whose changes a human must always decide on,
+     because a bad merge there is hard to undo (production data migrations,
+     deploy and release workflows, auth or payment code, security rules). A job
+     that touches one is never merged by the factory. Same patterns as
+     \`protected_paths\`. Propose a short list from what you read, and ask the
+     user before writing it: every entry costs them a manual review, so leave
+     out what the checks and the reviewers already cover. An empty list is a
+     valid answer.
    - \`ports.base\`: the builder and the UI reviewers run dev servers on
      \`base + 10n\`, \`+1\`, \`+2\`; keep that range clear of the dev server's
      default port.

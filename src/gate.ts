@@ -13,6 +13,7 @@ import {
   readJob,
   realRunner,
 } from "./common.ts"
+import { promptText } from "./transcripts.ts"
 
 export const USAGE = `The deterministic gate: does the job's branch pass the repo's checks?
 
@@ -32,19 +33,26 @@ const TAIL = 80
 /** A refusal of the gate itself (bad usage, git failing); exits 2 like the reference's die(). */
 export class GateError extends Error {}
 
-/** Every path under protected_paths that a `git diff --name-status` touches, source or destination. */
+/**
+ * Every path under protected_paths that a `git diff --name-status -z` touches, source or
+ * destination. With -z, git separates fields with NUL and writes each path as it is: without it,
+ * a path with a non-ASCII character comes out quoted and escaped, and matches no pattern.
+ */
 export function protectedChanges(
   nameStatus: string,
   patterns: string[]
 ): string[] {
   const hits: string[] = []
-  for (const line of nameStatus.split("\n")) {
-    if (!line.trim()) continue
-    const [status, ...paths] = line.split("\t")
+  const fields = nameStatus.split("\0")
+  for (let i = 0; i < fields.length;) {
+    const status = fields[i++]!
+    if (!status) continue
     // Renames and copies list the source, then the destination: both count.
+    const paths = fields.slice(i, i + (/^[RC]/.test(status) ? 2 : 1))
+    i += paths.length
     for (const path of paths)
       if (patterns.some((p) => fnmatch(path, p)))
-        hits.push(`${status![0]} ${path}`)
+        hits.push(`${status[0]} ${path}`)
   }
   return hits
 }
@@ -101,6 +109,7 @@ export class Gate {
       worktree,
       "diff",
       "--name-status",
+      "-z",
       `origin/${this.config.base_branch}...HEAD`
     )
     const prot = protectedChanges(diff, this.config.protected_paths)
@@ -140,12 +149,7 @@ export class Gate {
       /^~(?=\/)/,
       homedir()
     )
-    const content = JSON.parse(readFileSync(path, "utf8").split("\n", 1)[0]!)
-      .message.content
-    const prompt: string =
-      typeof content === "string"
-        ? content
-        : content.map((b: { text?: string }) => b.text ?? "").join(" ")
+    const prompt = promptText(readFileSync(path, "utf8").split("\n", 1)[0]!)
     const jobId = prompt.split("Job: ").slice(1).join("Job: ").split(".", 1)[0]!
     const { code, log } = this.runChecks(readJob(this.factory, jobId).worktree)
     if (code === 0) return 0
@@ -164,14 +168,19 @@ export class Gate {
  */
 export function cli(argv: string[]) {
   const [first, flag] = argv
+  const hook = argv.length === 1 && first === "--hook"
+  const merge = argv.length === 2 && flag === "--merge"
+  // Usage needs no project: check it before looking for factory/config.json.
+  if (
+    !hook &&
+    (!first || first.startsWith("-") || !(argv.length === 1 || merge))
+  ) {
+    exitWith("gate", USAGE, 2)
+  }
   try {
     const gate = new Gate()
-    if (argv.length === 1 && first === "--hook") {
+    if (hook) {
       process.exit(gate.hook(readFileSync(0, "utf8"), (s) => console.error(s)))
-    }
-    const merge = argv.length === 2 && flag === "--merge"
-    if (!first || first.startsWith("-") || !(argv.length === 1 || merge)) {
-      exitWith("gate", USAGE, 2)
     }
     const { verdict, line } = gate.gate(first, merge)
     console.log(line)

@@ -66,7 +66,8 @@ everything intake left out.
 
 ## Assumptions
 Decisions you made where the request was ambiguous, each with a one-line reason.
-The approver escalates to a human when one of these is a product decision.
+The approver flags the product choices among them for a human to read after the
+merge, and escalates the ones that would be costly to reverse.
 ```
 
 ## Rules

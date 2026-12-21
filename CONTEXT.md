@@ -34,6 +34,20 @@ human.
 The step that runs the project's checks on a job's work; a failing gate sends the job back to build
 without any reviewer seeing it.
 
+**Escalation**:
+Handing a job to a human before it merges, because the factory can't make a decision the job
+needs. The job waits until the human merges its pull request, gives feedback or rejects it.
+_Avoid_: blocking, handoff
+
+**Notice**:
+What a human should read about a job after it merged. Nothing waits on it.
+_Avoid_: follow-up, caveat, warning
+
+**Human paths**:
+The paths, listed by the project, whose changes a human always decides on. The Engine escalates
+every job that touches one, whatever the approver concluded.
+_Avoid_: sensitive paths; protected paths (those no job may change at all)
+
 **Orchestrator**:
 The Claude Code session running the factory skill. It spawns every agent for every job and never
 does their work itself.
@@ -45,6 +59,9 @@ _Avoid_: runner, scheduler
 - The **Orchestrator** drives each **Job** through its **Stages** by calling the **Engine**.
 - A **Job** has one or more **Rounds**; each **Round** passes the **Gate** before review.
 - A **Job**'s files and worktree are **Runtime state**.
+- A **Job** ends a **Round** approved, sent back for another **Round**, or with an **Escalation**.
+- An approved **Job** that touches **Human paths** gets an **Escalation** from the **Engine**.
+- A merged **Job** may carry a **Notice**; a **Job** under **Escalation** never does.
 
 ## Example dialogue
 
@@ -52,7 +69,16 @@ _Avoid_: runner, scheduler
 > **Maintainer:** "No: agents are part of the **Project kit**, so you edit them in your repo. Only a
 > change to how **Stages** move needs the **Engine**."
 
+> **Dev:** "The approver wasn't sure about the wording of the empty state. Does the job wait for
+> me?"
+> **Maintainer:** "No: wording is cheap to change, so the job merges with a **Notice** you read
+> afterwards. An **Escalation** is for what you must decide before the merge, like anything under
+> the project's **Human paths**."
+
 ## Flagged ambiguities
+
+- "needs a human" covered both a decision owed before the merge and a remark worth reading after
+  it. Resolved: **Escalation** for the first, **Notice** for the second.
 
 - "module" was used for the **Engine** and "local components" for the **Project kit**. Resolved:
   those two terms, plus **Runtime state** for the gitignored files.

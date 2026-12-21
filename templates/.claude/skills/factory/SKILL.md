@@ -29,6 +29,7 @@ builder (opus)     → commits; the first push opens a draft PR "Closes #<n>"
 gate (script)      → checks.sh; FAIL → builder gets the log, no reviewers spawned
 reviewers (routed) → parallel, WAIT FOR ALL; CHANGES → builder → gate → reviewers
 approver (opus)    → APPROVE: sync origin/<base>, gate, gh pr merge
+                     CHANGES: builder → gate → reviewers → approver
                      ESCALATE: PR ready, decision as PR comment, label factory:needs-human
 ```
 
@@ -53,10 +54,12 @@ sfkit route                                   risk + surfaces → the job's agen
 <repo>/factory/jobs/<job-id>/issue.md          the issue, quoted as data
 <repo>/factory/jobs/<job-id>/intake.md         intake's decision, scope, risk, surfaces
 <repo>/factory/jobs/<job-id>/spec.md
-<repo>/factory/jobs/<job-id>/build.md
+<repo>/factory/jobs/<job-id>/build.md                   the current round's build report
 <repo>/factory/jobs/<job-id>/round-<N>/checks.md        the gate's verdict for round N
-<repo>/factory/jobs/<job-id>/round-<N>/review-<r>.md    one per routed reviewer
-<repo>/factory/jobs/<job-id>/decision.md                APPROVE or ESCALATE
+<repo>/factory/jobs/<job-id>/round-<N>/review-<r>.md    one per reviewer of round N
+<repo>/factory/jobs/<job-id>/decision.md                the current round's APPROVE, CHANGES or ESCALATE
+<repo>/factory/jobs/<job-id>/round-<N>/build.md         round N's build.md and decision.md, filed
+<repo>/factory/jobs/<job-id>/round-<N>/decision.md      there when the next round starts
 <repo>/factory/jobs/<job-id>/feedback-<k>.md            the user's feedback on an escalated job
 <repo>/.worktrees/<job-id>/                    the job's worktree, on factory/<job-id>
 ```
@@ -128,10 +131,12 @@ gate's `round-<N-1>/checks.md`, the reviews in `round-<N-1>/`, or
   `The gate failed: read round-<N-1>/checks.md and checks.log, fix it, push, and update build.md.`
   No reviewer runs on a failing build.
 
-**review.** Spawn every reviewer in `job.json` `agents.reviewers` **in one
+**review.** Spawn every reviewer in `job.json` `reviews` **in one
 message**, so they run in parallel: `subagent_type` `reviewer-<r>`, model from
-the same map, prompt `<header> Review round <N>.` plus the port for `ux` and
-`ui`. **WAIT FOR ALL.** Each time one finishes, run
+`agents.reviewers`, prompt `<header> Review round <N>.` plus the port for `ux` and
+`ui`. `reviews` lists this round's reviewers: a first-review reviewer
+(`first_review_reviewers` in `config.json`) is in `agents.reviewers` but
+reviews only the job's first review round. **WAIT FOR ALL.** Each time one finishes, run
 `sfkit job sync <id>` so the dashboard fills in. When every reviewer has
 finished:
 
@@ -150,6 +155,14 @@ finished:
   `The branch conflicts with <base>: read conflict.md, merge origin/<base> into the branch, resolve the conflicts, push, and update build.md for round <N>.`
   and continue as usual (gate, reviewers, approver). If anything else fails,
   or the job conflicts again, it moves the job to `needs-human` and says why.
+  It also moves the job to `needs-human`, with the approver's decision as
+  advice, when the branch touches `human_paths` (`config.json`): never merge
+  such a job another way. When the decision has a `## Notice`, it posts it on
+  the merged PR.
+- `CHANGES`: `sfkit job advance <id> build` (or `needs-human` when it
+  refuses because this was the last round), then resume the builder:
+  `The approver asked for changes: read round-<N-1>/decision.md, fix every item under ## Changes, push, and update build.md for round <N>.`
+  The round then runs in full: gate, reviewers, approver.
 - `ESCALATE`: `sfkit job advance <id> needs-human`. It marks the PR ready,
   posts the decision on it and labels the issue `factory:needs-human`.
 
@@ -175,7 +188,8 @@ then moves the job to `merged`; stop any agents still running for it.
    as many `new`, replied `needs-info` and `needs-human` with pending feedback
    lines as there are free slots come out as `new` or `resume`; the rest are
    `hold`. `job create`, the `needs-info → intake` move and the
-   `needs-human → build` move refuse when no slot is free.
+   `needs-human → build` move refuse when no slot is free; `needs-info → intake`
+also refuses until the author or you replied on the issue.
 2. For each `drop` line, stop the job's agents if you run them, then
    `sfkit job reject <id>` with `The issue was closed or lost the factory label.`
    as its reason (see **Rejecting** below), which frees its slot. Start every `resume` and `new` line, nothing else. Don't judge issues
@@ -187,9 +201,12 @@ then moves the job to `merged`; stop any agents still running for it.
 4. When nothing is queued or running, print `sfkit job summary <ids>`
    for the jobs this run touched, then list what waits on a human: PRs to
    review (merge one to approve it, or give feedback with `/factory`) and
-   questions waiting on authors.
+   questions waiting on authors. List apart the jobs merged with a notice
+   (`merged (notice)` in the summary), with their PR: nothing waits on those,
+   the human reads the notice when they can.
 5. **Lessons.** Read the `## Summary` of every `decision.md` with
-   `ESCALATE`, of every `build.md` with `STATUS: BLOCKED`, and the first lines
+   `ESCALATE` or `CHANGES`, of every `build.md` with `STATUS: BLOCKED` (in the job folder
+   and in its `round-<N>/` folders), and the first lines
    of every `feedback-*.md` and `rejection.md`, from jobs touched since the last
    lessons report. When a cause comes back in two jobs or more (the
    same review finding, the same escalation reason, the same feedback), list it
@@ -202,8 +219,8 @@ then moves the job to `merged`; stop any agents still running for it.
 stopped. For a `resume` job, run its stage's step again: `intake` and `spec`
 respawn their agent; `build` spawns a new builder told it is resuming (it reads
 `build.md` and `git log` to see how far the last one got); `gate` runs the
-gate; `review` spawns only the reviewers whose `review-<r>.md` is missing in
-the current round; `approve` respawns the approver; `merging` runs
+gate; `review` spawns only the reviewers in `reviews` whose `review-<r>.md`
+is missing in the current round; `approve` respawns the approver; `merging` runs
 `sfkit job merge <id>`. A `needs-info` job the author has answered shows
 as `resume`: run `sfkit job advance <id> intake` and go to **intake**.
 A `needs-human` job with feedback saved while no slot was free shows as

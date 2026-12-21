@@ -6,6 +6,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-21
+### Added
+- The approver has a third verdict, `CHANGES`: `approve → build` sends a defect back to the
+  builder for a full round instead of escalating it. In the last round allowed, the job goes to
+  `needs-human` with the approver's findings.
+- `human_paths` in `factory/config.json`: the paths whose changes a human always decides on.
+  `sfkit job merge` never merges a job that touches one: it moves it to `needs-human` with the
+  approver's decision as advice. `job.json` lists the touched paths for the approver.
+- Notices: a `## Notice` section in an approving `decision.md` is posted on the merged PR, and the
+  job shows as `notice` on the dashboard and `merged (notice)` in `sfkit job summary`.
+- `docs/adr/`: why sfkit is a global CLI, and how the factory decides when to escalate.
+
+### Changed
+- The `approver` template no longer escalates by category (a new dependency, a CI change, a schema
+  migration…). It escalates a risk or a choice it can name, sends fixable defects back to the
+  builder, and merges cheap-to-reverse product assumptions with a notice.
+- Project kits seeded earlier keep working unchanged: without `human_paths` nothing is held back,
+  and their approver never says `CHANGES`. To get the new behaviour, take from the templates:
+  `.claude/agents/approver.md` (the Decide and Notice sections and the `decision.md` template),
+  the `CHANGES` step and the `job merge` paragraph of `.claude/skills/factory/SKILL.md`, step 4 of
+  the builder's reading list in `.claude/agents/builder.md`, the Assumptions line of
+  `.claude/agents/spec-writer.md`, and add `"human_paths": []` to `factory/config.json`.
+- Each round's `build.md` and `decision.md` move into its `round-<N>/` folder when the next round
+  starts. Project kits seeded earlier should take the matching wording from the `builder` agent
+  and the `/factory` skill templates.
+- `job.json` records a used conflict round as `conflict_round_used` (was `rebased`).
+- `sfkit route` takes an issue number as well as a job id.
+
+### Fixed
+- An approval or a `STATUS: READY` from an earlier round no longer justifies a move in a later
+  one: the round after a merge conflict needs its own build report and its own approval.
+- `merging → needs-human` is refused unless `decision.md` is an escalation.
+- `needs-info → intake` is refused until the author or the operator replied on the issue.
+- The gate sees protected paths whose names git quotes (non-ASCII characters, tabs).
+- `sfkit job` and `sfkit gate` print their usage outside a set-up project instead of crashing.
+- The `/factory` skill and the dashboard leave first-review reviewers out of later rounds.
+
 ## [0.2.0] - 2026-12-20
 ### Changed
 - ♻️ Replace API cost with token counts
@@ -23,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A check that the installed sfkit falls within the `sfkit` version range in `config.json`.
 - An API-equivalent cost per job, computed from Claude Code transcripts.
 
-[Unreleased]: https://github.com/Yago/sfkit/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Yago/sfkit/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Yago/sfkit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Yago/sfkit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Yago/sfkit/releases/tag/v0.1.0

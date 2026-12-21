@@ -3,16 +3,13 @@
 // GitHub "blocked by" dependency waits in the queue and can't be created.
 import {
   existsSync,
-  linkSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   renameSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs"
-import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import {
@@ -21,6 +18,8 @@ import {
   type Intake,
   type Reviewers,
   type Runner,
+  type Verdict,
+  elapsed,
   findRepo,
   formatTokens,
   Refused,
@@ -34,7 +33,18 @@ import {
   realRunner,
   section,
   sfkit,
+  verdictOf,
 } from "./common.ts"
+import { protectedChanges } from "./gate.ts"
+import { JobLocks } from "./lock.ts"
+import {
+  type Stage,
+  TERMINAL,
+  TRANSITIONS,
+  WAITING,
+  holdsSlot,
+} from "./stage.ts"
+import { jobTokens } from "./transcripts.ts"
 
 export const USAGE = `The only writer of factory/jobs/<job-id>/job.json.
 
@@ -48,9 +58,11 @@ Usage:
   job create <issue>             new job for an open, unblocked \`factory\` issue; prints the job id
   job advance <job> <stage>      move a job to <stage>, or refuse
   job merge <job>                APPROVE → sync with the base branch, gate, merge the PR;
-                                 a first conflict goes back to build, off budget
-  job feedback <job>             needs-human → build, with your feedback (stdin) as feedback-<k>.md;
-                                 without a free slot the feedback waits and \`queue\` resumes the job later
+                                 a first conflict goes back to build, off budget; a change
+                                 to config.json \`human_paths\` goes to needs-human instead
+  job feedback <job>             needs-human → build with a fresh round budget, with your feedback
+                                 (stdin) as feedback-<k>.md; without a free slot the feedback
+                                 waits and \`queue\` resumes the job later
   job reject <job>               any unfinished job → rejected, with your reason (stdin) as rejection.md;
                                  stop the job's agents first
   job agents <job> <json>        record the routed agent set (called by sfkit route)
@@ -61,34 +73,9 @@ Usage:
 
 export const MARKER = "<!-- factory -->"
 
-export type Stage =
-  | "intake"
-  | "needs-info"
-  | "spec"
-  | "build"
-  | "gate"
-  | "review"
-  | "approve"
-  | "merging"
-  | "needs-human"
-  | "merged"
-  | "rejected"
+/** What a round leaves in the job's folder; the next round files them under the round's folder. */
+const ROUND_FILES = ["build.md", "decision.md"]
 
-export const TRANSITIONS: Partial<Record<Stage, Stage[]>> = {
-  intake: ["needs-info", "rejected", "spec"],
-  "needs-info": ["intake", "rejected"],
-  spec: ["build", "rejected"],
-  build: ["gate", "needs-human", "rejected"],
-  gate: ["review", "build", "needs-human", "rejected"],
-  review: ["approve", "build", "needs-human", "rejected"],
-  approve: ["merging", "needs-human", "rejected"],
-  merging: ["build", "needs-human", "rejected"],
-  "needs-human": ["build", "rejected"],
-}
-export const TERMINAL = new Set<Stage>(["merged", "rejected"])
-// Any unfinished job can move to merged once its PR is merged on GitHub,
-// whether the factory merged it or a person did mid-round.
-export const WAITING = new Set<Stage>(["needs-info", "needs-human"])
 /** The intake decision that justifies each move out of intake. */
 const INTAKE_DECISION: Partial<Record<Stage, Decision>> = {
   "needs-info": "NEEDS-INFO",
@@ -109,16 +96,33 @@ export interface Job {
   round: number
   round_limit: number
   /** Whether a merge conflict already sent the job back to the builder once. */
-  rebased?: boolean
+  conflict_round_used?: boolean
   /** The round the job first entered review: first_review_reviewers review only that one. */
   first_review?: number
+  /** The config.json human_paths the job's branch touched when it reached approve. */
+  human_paths?: string[]
+  /** Whether the job merged with a Notice: something a human should read after the merge. */
+  notice?: boolean
   intake: Intake | null
   agents: { reviewers: Reviewers } | null
+  /** The GATE: value of the current round's checks.md, as written. */
   gate: string | null
-  reviews: Record<string, string>
+  reviews: Record<string, Verdict>
   tokens: number
   started: string
   ended: string | null
+}
+
+type Thread = "issue" | "pr"
+
+type QueueAction = "resume" | "new" | "hold" | "wait" | "skip" | "drop"
+
+/** One line of `job queue`: what to do with an issue, and why. */
+interface QueueRow {
+  action: QueueAction
+  issue: number
+  job: Pick<Job, "id" | "stage"> | null
+  note: string
 }
 
 interface Issue {
@@ -155,33 +159,24 @@ function quote(text: string): string {
     .join("\n")
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM"
-  }
-}
-
 export class Factory {
   readonly repo: string
   readonly factory: string
   readonly jobs: string
   readonly config: Config
-  readonly run_: Runner
+  readonly runner: Runner
   readonly now: () => Date
   readonly transcripts: string
   readonly out: (line: string) => void
   private operator_: string | null = null
-  private locks = new Set<string>()
+  private locks = new JobLocks()
 
   constructor(opts: FactoryOptions = {}) {
     this.repo = opts.repo ?? findRepo()
     this.factory = join(this.repo, "factory")
     this.jobs = join(this.factory, "jobs")
     this.config = opts.config ?? loadConfig(this.factory)
-    this.run_ = opts.run ?? realRunner
+    this.runner = opts.run ?? realRunner
     this.now = opts.now ?? (() => new Date())
     const claude = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude")
     this.transcripts =
@@ -200,7 +195,7 @@ export class Factory {
   // ---- Commands to the outside world ----------------------------------------
 
   run(cmd: string[], cwd: string = this.repo, check = true, input?: string) {
-    const res = this.run_(cmd, { cwd, input })
+    const res = this.runner(cmd, { cwd, input })
     if (check && res.code !== 0) {
       throw new Refused(
         `\`${cmd.join(" ")}\` failed: ${(res.stderr || res.stdout).trim()}`
@@ -213,7 +208,7 @@ export class Factory {
     return this.run(["gh", ...args]).stdout
   }
 
-  ghJson<T = any>(...args: string[]): T {
+  ghJson<T>(...args: string[]): T {
     return JSON.parse(this.gh(...args))
   }
 
@@ -233,100 +228,20 @@ export class Factory {
     return join(this.jobs, id)
   }
 
-  /**
-   * Hold the job's lock until this process exits (or releaseLocks).
-   *
-   * The lock is published with its owner in one step (a hard link to a file
-   * that already holds `<pid> <token>`), so no one ever sees an ownerless
-   * lock. A process only ever waits on one job's lock at a time: reads across
-   * jobs (`snapshot`, `peek`) take no lock, so two commands can't deadlock.
-   */
-  private lock(id: string) {
-    if (this.locks.has(id)) return
-    const path = join(this.jobDir(id), ".lock")
-    const mine = `${path}.${process.pid}`
-    writeFileSync(mine, `${process.pid} ${randomUUID()}`)
-    try {
-      for (;;) {
-        try {
-          linkSync(mine, path)
-          break
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
-          if (!this.reclaimStaleLock(path)) Bun.sleepSync(50)
-        }
-      }
-    } finally {
-      rmSync(mine, { force: true })
-    }
-    if (this.locks.size === 0) process.once("exit", () => this.releaseLocks())
-    this.locks.add(id)
-  }
-
-  /**
-   * Remove a lock whose owner died. True when it is worth trying to lock again.
-   *
-   * Every lock carries a token that is never reused. Only the process that
-   * creates `.lock.reclaim-<token>-<k>` may remove that lock, so two
-   * reclaimers can't both take it, and a late one can't remove the next
-   * owner's lock: it checks the token first, and no one else removes a lock
-   * with that token. A reclaimer that died holding level k hands over to k + 1.
-   * Markers stay behind; they are tiny and only follow a crash.
-   */
-  private reclaimStaleLock(path: string, seen?: string): boolean {
-    let owner = seen
-    if (owner === undefined) {
-      try {
-        owner = readFileSync(path, "utf8").trim()
-      } catch {
-        return true // released meanwhile
-      }
-    }
-    const [pid, token = "none"] = owner.split(" ")
-    if (Number(pid) && pidAlive(Number(pid))) return false
-    for (let k = 1; ; k++) {
-      const marker = `${path}.reclaim-${token}-${k}`
-      if (!this.publish(marker)) {
-        const holder = Number(readFileSync(marker, "utf8").trim())
-        if (holder && pidAlive(holder)) return false
-        continue
-      }
-      let current: string | null = null
-      try {
-        current = readFileSync(path, "utf8").trim()
-      } catch {
-        // released meanwhile
-      }
-      if (current === owner) rmSync(path, { force: true })
-      return true
-    }
-  }
-
-  /** Create `path` holding our pid, in one step; false when it already exists. */
-  private publish(path: string): boolean {
-    const tmp = `${path}.${process.pid}`
-    writeFileSync(tmp, String(process.pid))
-    try {
-      linkSync(tmp, path)
-      return true
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
-      return false
-    } finally {
-      rmSync(tmp, { force: true })
-    }
+  /** The path of one of the job's own files. */
+  file(job: Job, name: string) {
+    return join(this.jobDir(job.id), name)
   }
 
   releaseLocks() {
-    for (const id of this.locks)
-      rmSync(join(this.jobDir(id), ".lock"), { force: true })
-    this.locks.clear()
+    this.locks.release()
   }
 
+  /** The job, locked until this process exits (or releaseLocks). Reads across jobs (`snapshot`, `peek`) take no lock. */
   load(id: string): Job {
     const path = join(this.jobDir(id), "job.json")
     if (!existsSync(path)) throw new Refused(`no job ${id}`)
-    this.lock(id)
+    this.locks.hold(this.jobDir(id))
     return JSON.parse(readFileSync(path, "utf8"))
   }
 
@@ -350,9 +265,7 @@ export class Factory {
 
   /** Jobs holding a concurrency slot: every job not finished or waiting. */
   running(jobs: Iterable<Job>): Job[] {
-    return [...jobs].filter(
-      (j) => !TERMINAL.has(j.stage) && !WAITING.has(j.stage)
-    )
+    return [...jobs].filter((j) => holdsSlot(j.stage))
   }
 
   requireSlot(id: string | null) {
@@ -422,8 +335,7 @@ export class Factory {
       .sort((a, b) => a - b)
   }
 
-  writeIssueMd(job: Job): Issue {
-    const issue = this.fetchIssue(job.issue)
+  writeIssueMd(job: Job, issue: Issue = this.fetchIssue(job.issue)): Issue {
     const author = issue.author.login
     const trusted = new Set([author, this.operator()])
     const lines = [
@@ -449,10 +361,7 @@ export class Factory {
         lines.push("", `### ${who}, ${c.createdAt}`, "", quote(body))
       }
     }
-    writeFileSync(
-      join(this.jobDir(job.id), "issue.md"),
-      lines.join("\n") + "\n"
-    )
+    writeFileSync(this.file(job, "issue.md"), lines.join("\n") + "\n")
     return issue
   }
 
@@ -463,16 +372,15 @@ export class Factory {
 
   /** A needs-human job the user gave feedback to after its last decision. */
   hasPendingFeedback(job: Job): boolean {
-    const d = this.jobDir(job.id)
-    const latest = readdirSync(d)
+    const decision = this.file(job, "decision.md")
+    const latest = readdirSync(this.jobDir(job.id))
       .filter((n) => /^feedback-\d+\.md$/.test(n))
       .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]))
       .at(-1)
     return (
       !!latest &&
-      existsSync(join(d, "decision.md")) &&
-      statSync(join(d, latest)).mtimeMs >
-        statSync(join(d, "decision.md")).mtimeMs
+      existsSync(decision) &&
+      statSync(this.file(job, latest)).mtimeMs > statSync(decision).mtimeMs
     )
   }
 
@@ -495,16 +403,12 @@ export class Factory {
     return replied
   }
 
-  comment(kind: "issue" | "pr", n: number, body: string) {
-    this.gh(kind, "comment", String(n), "--body", `${MARKER}\n${body}`)
+  comment(thread: Thread, n: number, body: string) {
+    this.gh(thread, "comment", String(n), "--body", `${MARKER}\n${body}`)
   }
 
-  label(
-    kind: "issue" | "pr",
-    n: number,
-    change: { add?: string; remove?: string }
-  ) {
-    const args = [kind, "edit", String(n)]
+  label(thread: Thread, n: number, change: { add?: string; remove?: string }) {
+    const args = [thread, "edit", String(n)]
     if (change.add) args.push("--add-label", change.add)
     if (change.remove) args.push("--remove-label", change.remove)
     this.gh(...args)
@@ -512,70 +416,22 @@ export class Factory {
 
   // ---- Tokens from Claude Code transcripts -------------------------------------
 
-  /**
-   * Tokens worked by every subagent whose prompt names this job's folder:
-   * input, output and cache writes, all models together. Cache reads are left
-   * out: they run to tens of millions a job and would drown the figure.
-   *
-   * Claude Code writes each subagent's messages, with model and token usage, to
-   * <config>/projects/<project>/<session>/subagents/agent-<id>.jsonl. Every
-   * factory prompt starts with `Job folder: <path>`, which ties a transcript to
-   * its job across sessions.
-   */
+  /** Tokens worked by the job's agents, from their transcripts (see jobTokens). */
   tokens(job: Job): number {
-    const needle = `Job folder: ${this.jobDir(job.id)}/`
-    let total = 0
-    if (!existsSync(this.transcripts)) return 0
-    for (const session of readdirSync(this.transcripts)) {
-      const sub = join(this.transcripts, session, "subagents")
-      if (!existsSync(sub) || !statSync(sub).isDirectory()) continue
-      for (const name of readdirSync(sub)) {
-        if (!/^agent-.*\.jsonl$/.test(name)) continue
-        const lines = readFileSync(join(sub, name), "utf8").split("\n")
-        if (!lines[0] || !promptText(lines[0]).includes(needle)) continue
-        const usageByMessage = new Map<string, any>()
-        for (const line of lines.slice(1)) {
-          if (!line.trim()) continue
-          let entry
-          try {
-            entry = JSON.parse(line)
-          } catch {
-            continue // a line still being written
-          }
-          const msg = entry.message
-          if (
-            entry.type === "assistant" &&
-            msg &&
-            typeof msg === "object" &&
-            msg.usage
-          ) {
-            usageByMessage.set(msg.id, msg.usage)
-          }
-        }
-        for (const u of usageByMessage.values()) {
-          const n = (k: string) => (u[k] as number | undefined) ?? 0
-          total +=
-            n("input_tokens") +
-            n("output_tokens") +
-            n("cache_creation_input_tokens")
-        }
-      }
-    }
-    return total
+    return jobTokens(this.transcripts, this.jobDir(job.id))
   }
 
   // ---- Sync: fields derived from files -----------------------------------------
 
   sync(job: Job): Job {
-    const d = this.jobDir(job.id)
-    const intake = join(d, "intake.md")
+    const intake = this.file(job, "intake.md")
     if (existsSync(intake)) {
-      const h = header(intake)
+      const fields = header(intake)
       job.intake = {
-        decision: (h.DECISION as Decision | undefined) ?? null,
-        rescoped: h.RESCOPED === "yes",
-        risk: h.RISK ?? null,
-        surfaces: (h.SURFACES ?? "")
+        decision: (fields.DECISION as Decision | undefined) ?? null,
+        rescoped: fields.RESCOPED === "yes",
+        risk: fields.RISK ?? null,
+        surfaces: (fields.SURFACES ?? "")
           .split(",")
           .map((s) => s.trim())
           .filter((s) => s && s !== "none"),
@@ -592,11 +448,11 @@ export class Factory {
         )
       ) {
         job.reviews = {}
-        for (const r of this.reviewers(job)) {
-          const line = firstLine(join(rd, `review-${r}.md`))
-          const m = (line ?? "").match(/^VERDICT:\s*(PASS|CHANGES)$/)
-          job.reviews[r] = m ? m[1]! : line === null ? "pending" : "invalid"
-        }
+        for (const r of this.reviewers(job))
+          job.reviews[r] = verdictOf(
+            firstLine(join(rd, `review-${r}.md`)),
+            "review"
+          )
       }
     }
     job.tokens = this.tokens(job)
@@ -607,14 +463,76 @@ export class Factory {
 
   /** Write decision.md for an escalation the approver didn't make. */
   escalate(job: Job, why: string) {
+    writeFileSync(this.file(job, "decision.md"), `ESCALATE\n\n## Why\n${why}\n`)
+  }
+
+  /**
+   * The changes on the job's branch that match config.json human_paths, as `<status> <path>`:
+   * the factory never merges those itself.
+   */
+  humanChanges(job: Job): string[] {
+    const patterns = this.config.human_paths ?? []
+    if (!patterns.length) return []
+    return protectedChanges(
+      this.git(job, [
+        "diff",
+        "--name-status",
+        "-z",
+        `origin/${this.base}...HEAD`,
+      ]).stdout,
+      patterns
+    )
+  }
+
+  /**
+   * Turn the approver's decision.md into an escalation the engine makes, keeping what the
+   * approver wrote below the reason.
+   */
+  private escalateDecision(job: Job, why: string) {
+    const path = this.file(job, "decision.md")
+    const rest = afterFirstLine(readFileSync(path, "utf8"))
     writeFileSync(
-      join(this.jobDir(job.id), "decision.md"),
-      `ESCALATE\n\n## Why\n${why}\n`
+      path,
+      `ESCALATE\n\n## Why the factory stopped\n${why}\n${rest ? `\n${rest}\n` : ""}`
     )
   }
 
   prState(job: Job): string {
-    return this.ghJson("pr", "view", String(job.pr), "--json", "state").state
+    return this.ghJson<{ state: string }>(
+      "pr",
+      "view",
+      String(job.pr),
+      "--json",
+      "state"
+    ).state
+  }
+
+  /** Mark the job's PR ready for review when it is still a draft. */
+  readyPr(job: Job) {
+    const pr = String(job.pr)
+    if (
+      this.ghJson<{ isDraft: boolean }>("pr", "view", pr, "--json", "isDraft")
+        .isDraft
+    )
+      this.gh("pr", "ready", pr)
+  }
+
+  /** Delete the job's branch on origin; GitHub may already have done it. */
+  deleteRemoteBranch(job: Job) {
+    this.run(
+      ["git", "push", "origin", "--delete", job.branch],
+      this.repo,
+      false
+    )
+  }
+
+  /** The number for the job's next `<prefix>-<k>.md` file. */
+  nextNumbered(job: Job, prefix: string): number {
+    return (
+      readdirSync(this.jobDir(job.id)).filter(
+        (name) => name.startsWith(`${prefix}-`) && name.endsWith(".md")
+      ).length + 1
+    )
   }
 
   checkReviewsDone(job: Job) {
@@ -635,262 +553,345 @@ export class Factory {
     )
   }
 
+  /**
+   * Start the job's next round. What the last round left in the job's folder
+   * (build.md, decision.md) moves under that round's folder, so a later move
+   * can only be justified by a file written in its own round.
+   */
   nextRound(job: Job) {
+    if (job.round) {
+      const rd = this.roundDir(job)
+      mkdirSync(rd, { recursive: true })
+      for (const name of ROUND_FILES)
+        if (existsSync(this.file(job, name)))
+          renameSync(this.file(job, name), join(rd, name))
+    }
     job.round += 1
     mkdirSync(this.roundDir(job), { recursive: true })
     job.gate = null
     job.reviews = {}
   }
 
+  /** Refuse unless the first line of the job's `name` file is `want`. */
+  private requireFirstLine(job: Job, name: string, want: string) {
+    const line = firstLine(this.file(job, name))
+    ensure(
+      line === want,
+      `${name} starts with ${quoteOrNone(line)}, not ${want}`
+    )
+  }
+
+  /** A round that failed: the next round, or an escalation when it was the last one allowed. */
+  private failRound(job: Job, stage: Stage, why: string) {
+    const last = job.round >= job.round_limit
+    ensure(
+      last === (stage === "needs-human"),
+      `round ${job.round} of ${job.round_limit}: go to ${last ? "needs-human" : "build"}`
+    )
+    if (last) this.escalate(job, why)
+    else this.nextRound(job)
+  }
+
+  /** → merged: the PR is merged on GitHub, by the factory or by a person. */
+  private finishMerged(job: Job) {
+    ensure(job.pr && this.prState(job) === "MERGED", "the PR isn't merged")
+    if (job.stage === "needs-human")
+      this.label("issue", job.issue, { remove: this.labels.needs_human })
+    // A person may merge mid-round: only the approval of this round carries a Notice.
+    const decision = this.file(job, "decision.md")
+    if (job.stage !== "merging" || firstLine(decision) !== "APPROVE") return
+    const notice = section(decision, "Notice")
+    if (!notice) return
+    this.comment(
+      "pr",
+      job.pr,
+      `### Factory: merged, with a notice\n\n${notice}`
+    )
+    job.notice = true
+  }
+
+  /** → rejected by a person, with rejection.md (`job reject`). */
+  private finishRejected(job: Job) {
+    const { labels } = this
+    const rejection = this.file(job, "rejection.md")
+    ensure(existsSync(rejection), "use `job reject` to reject a waiting job")
+    const reason = afterFirstLine(readFileSync(rejection, "utf8"))
+    this.comment("issue", job.issue, `### Factory: rejected\n\n${reason}`)
+    const waiting =
+      job.stage === "needs-info"
+        ? labels.needs_info
+        : job.stage === "needs-human"
+          ? labels.needs_human
+          : null
+    this.label("issue", job.issue, {
+      remove: waiting ? `${labels.queue},${waiting}` : labels.queue,
+    })
+    if (job.pr) {
+      this.gh("pr", "close", String(job.pr))
+      this.deleteRemoteBranch(job)
+    }
+  }
+
+  /** intake → needs-info | rejected | spec, as intake.md decided. */
+  private leaveIntake(job: Job, stage: Stage) {
+    const { labels, base } = this
+    const intake = this.file(job, "intake.md")
+    const decision = existsSync(intake) ? header(intake).DECISION : undefined
+    const want = INTAKE_DECISION[stage]
+    ensure(
+      decision === want,
+      `intake.md says DECISION: ${decision ?? "None"}, not ${want}`
+    )
+    let title = `### Factory intake: ${decision}`
+    if (stage === "spec") {
+      ensure(job.agents, "route the job first: sfkit route " + job.id)
+      const { risk, surfaces } = job.intake!
+      title += ` (risk ${risk}, surfaces: ${surfaces.join(", ") || "none"})`
+    }
+    const text = readFileSync(intake, "utf8")
+    const blank = text.indexOf("\n\n")
+    const body = blank < 0 ? "" : text.slice(blank + 2).trim()
+    this.comment("issue", job.issue, `${title}\n\n${body}`)
+    if (stage === "needs-info")
+      this.label("issue", job.issue, { add: labels.needs_info })
+    else if (stage === "rejected")
+      this.label("issue", job.issue, { remove: labels.queue })
+    else {
+      this.run(["git", "fetch", "origin", base])
+      mkdirSync(dirname(job.worktree), { recursive: true })
+      this.run([
+        "git",
+        "worktree",
+        "add",
+        "-b",
+        job.branch,
+        job.worktree,
+        `origin/${base}`,
+      ])
+    }
+  }
+
+  /** needs-info → intake, once the author or the operator replied. */
+  private resumeIntake(job: Job) {
+    this.requireSlot(job.id)
+    // Fetch the issue before archiving intake.md, so a GitHub failure leaves
+    // the job as it was and the move can simply run again.
+    const issue = this.fetchIssue(job.issue)
+    ensure(
+      this.repliedSinceQuestion(issue),
+      `no reply on issue #${job.issue} since the factory's question`
+    )
+    this.writeIssueMd(job, issue)
+    const intake = this.file(job, "intake.md")
+    if (existsSync(intake))
+      renameSync(
+        intake,
+        this.file(job, `intake-${this.nextNumbered(job, "intake")}.md`)
+      )
+    job.intake = null
+    this.label("issue", job.issue, { remove: this.labels.needs_info })
+  }
+
+  /** build → gate: the builder says READY, and its work is committed, pushed and has a PR. */
+  private submitBuild(job: Job) {
+    this.requireFirstLine(job, "build.md", "STATUS: READY")
+    ensure(
+      !this.git(job, ["status", "--porcelain"]).stdout.trim(),
+      "the worktree has uncommitted changes"
+    )
+    ensure(
+      Number(
+        this.git(job, ["rev-list", "--count", `origin/${this.base}..HEAD`])
+          .stdout
+      ) > 0,
+      `${job.branch} has no commits on top of origin/${this.base}`
+    )
+    this.git(job, ["fetch", "origin", job.branch], false)
+    const head = this.git(job, ["rev-parse", "HEAD"]).stdout.trim()
+    const res = this.git(job, ["rev-parse", `origin/${job.branch}`], false)
+    const remote = res.code === 0 ? res.stdout.trim() : ""
+    ensure(
+      head === remote,
+      `${job.branch} isn't pushed: local ${head.slice(0, 7)}, origin ${remote.slice(0, 7) || "missing"}`
+    )
+    if (job.pr) return
+    const prs = this.ghJson<{ number: number; url: string }[]>(
+      "pr",
+      "list",
+      "--head",
+      job.branch,
+      "--state",
+      "open",
+      "--json",
+      "number,url"
+    )
+    ensure(
+      prs.length === 1,
+      `expected one open PR from ${job.branch}, found ${prs.length}`
+    )
+    job.pr = prs[0]!.number
+    job.pr_url = prs[0]!.url
+  }
+
+  /** build → needs-human: the builder says BLOCKED. */
+  private escalateBlockedBuild(job: Job) {
+    this.requireFirstLine(job, "build.md", "STATUS: BLOCKED")
+    this.escalate(
+      job,
+      "The builder is blocked:\n\n" +
+        (section(this.file(job, "build.md"), "Blocked") ??
+          "(no Blocked section)")
+    )
+  }
+
+  /** gate → review on PASS; on FAIL, build or needs-human. */
+  private leaveGate(job: Job, stage: Stage) {
+    const checks = join(this.roundDir(job), "checks.md")
+    ensure(existsSync(checks), `run the gate first: sfkit gate ${job.id}`)
+    const result = header(checks)
+    ensure(
+      result.COMMIT === this.git(job, ["rev-parse", "HEAD"]).stdout.trim(),
+      "checks.md was written for another commit; run the gate again"
+    )
+    if (stage !== "review") {
+      ensure(result.GATE === "FAIL", "the gate passed")
+      return this.failRound(
+        job,
+        stage,
+        `The gate failed in round ${job.round}, the last allowed round. See round-${job.round}/checks.md.`
+      )
+    }
+    ensure(result.GATE === "PASS", "the gate didn't pass")
+    if (job.first_review === undefined) {
+      job.first_review = job.round
+      // A first-review reviewer such as CodeRabbit reviews only ready PRs: with one configured,
+      // the draft becomes ready once it first passes the gate.
+      const once = this.config.first_review_reviewers ?? {}
+      if (Object.keys(once).length && job.pr) this.readyPr(job)
+    }
+    job.reviews = Object.fromEntries(
+      this.reviewers(job).map((r) => [r, "pending"])
+    )
+  }
+
+  /** review → approve when every review passed; otherwise build or needs-human. */
+  private leaveReview(job: Job, stage: Stage) {
+    this.checkReviewsDone(job)
+    const changes = Object.entries(job.reviews)
+      .filter(([, v]) => v === "CHANGES")
+      .map(([r]) => r)
+    if (stage === "approve") {
+      ensure(!changes.length, `reviews want CHANGES: ${changes.join(", ")}`)
+      job.human_paths = this.humanChanges(job)
+      return
+    }
+    ensure(changes.length, "every review passed")
+    this.failRound(
+      job,
+      stage,
+      `Review rounds exhausted. Outstanding CHANGES in round-${job.round}/ from: ${changes.join(", ")}.`
+    )
+  }
+
+  /** approve → merging | build | needs-human, as the approver's decision.md says. */
+  private leaveApprove(job: Job, stage: Stage) {
+    const verdict = firstLine(this.file(job, "decision.md"))
+    if (stage === "merging") {
+      this.requireFirstLine(job, "decision.md", "APPROVE")
+      const human = this.humanChanges(job)
+      return ensure(
+        !human.length,
+        `the branch touches human paths (${human.join(", ")}): run sfkit job merge ${job.id}`
+      )
+    }
+    // An approver's CHANGES is a failed round like a reviewer's: build, or needs-human
+    // when it was the last round allowed.
+    if (verdict === "CHANGES" || stage === "build") {
+      this.requireFirstLine(job, "decision.md", "CHANGES")
+      const last = job.round >= job.round_limit
+      ensure(
+        last === (stage === "needs-human"),
+        `round ${job.round} of ${job.round_limit}: go to ${last ? "needs-human" : "build"}`
+      )
+      if (last)
+        this.escalateDecision(
+          job,
+          `The approver asked for changes in round ${job.round}, the last allowed round.`
+        )
+      else this.nextRound(job)
+      return
+    }
+    this.requireFirstLine(job, "decision.md", "ESCALATE")
+  }
+
+  /** merging → build: one extra round to resolve a conflict with the base. */
+  private startConflictRound(job: Job) {
+    ensure(
+      existsSync(this.file(job, "conflict.md")) && !job.conflict_round_used,
+      "only a first merge conflict sends the job back to the builder"
+    )
+    job.conflict_round_used = true
+    job.round_limit += 1
+    this.nextRound(job)
+  }
+
+  /** needs-human → build, with the user's feedback and a fresh round budget. */
+  private resumeWithFeedback(job: Job) {
+    ensure(
+      this.hasPendingFeedback(job),
+      "use `job feedback` to send a job back to the builder"
+    )
+    this.requireSlot(job.id)
+    job.round_limit = job.round + this.config.max_rounds
+    this.nextRound(job)
+    this.label("issue", job.issue, { remove: this.labels.needs_human })
+  }
+
+  /** Hand the job to a human: the decision goes on the PR (made ready), or on the issue. */
+  private announceNeedsHuman(job: Job) {
+    const decision = readFileSync(this.file(job, "decision.md"), "utf8")
+    const body = `### Factory: needs a human\n\n${afterFirstLine(decision)}`
+    if (job.pr) {
+      this.readyPr(job)
+      this.comment("pr", job.pr, body)
+    } else this.comment("issue", job.issue, body)
+    this.label("issue", job.issue, { add: this.labels.needs_human })
+  }
+
+  /** Move the job to `stage`, or refuse when its files don't justify the move. */
   advance(job: Job, stage: Stage): Job {
     const old = job.stage
-    const { labels, base } = this
     ensure(
       (TRANSITIONS[old] ?? []).includes(stage) ||
+        // Any unfinished job can move to merged once its PR is merged on GitHub,
+        // whether the factory merged it or a person did mid-round.
         (stage === "merged" && !TERMINAL.has(old)),
       `${job.id}: ${old} → ${stage} is not a legal transition`
     )
-    const d = this.jobDir(job.id)
-    const f = (name: string) => join(d, name)
-    const decision = existsSync(f("intake.md"))
-      ? header(f("intake.md")).DECISION
-      : undefined
-    const intakeBody = () => {
-      const text = readFileSync(f("intake.md"), "utf8")
-      const i = text.indexOf("\n\n")
-      return i < 0 ? "" : text.slice(i + 2).trim()
-    }
-    const lastRound = () => job.round >= job.round_limit
 
-    if (stage === "merged") {
-      ensure(job.pr && this.prState(job) === "MERGED", "the PR isn't merged")
-      if (old === "needs-human")
-        this.label("issue", job.issue, { remove: labels.needs_human })
-    } else if (
+    if (stage === "merged") this.finishMerged(job)
+    else if (
       stage === "rejected" &&
-      (old !== "intake" || existsSync(f("rejection.md")))
-    ) {
-      ensure(
-        existsSync(f("rejection.md")),
-        "use `job reject` to reject a waiting job"
-      )
-      const reason = afterFirstLine(readFileSync(f("rejection.md"), "utf8"))
-      this.comment("issue", job.issue, `### Factory: rejected\n\n${reason}`)
-      const waiting =
-        old === "needs-info"
-          ? labels.needs_info
-          : old === "needs-human"
-            ? labels.needs_human
-            : null
-      this.label("issue", job.issue, {
-        remove: waiting ? `${labels.queue},${waiting}` : labels.queue,
-      })
-      if (job.pr) {
-        this.gh("pr", "close", String(job.pr))
-        this.run(
-          ["git", "push", "origin", "--delete", job.branch],
-          this.repo,
-          false
-        )
-      }
-    } else if (old === "intake") {
-      const want = INTAKE_DECISION[stage]
-      ensure(
-        decision === want,
-        `intake.md says DECISION: ${decision ?? "None"}, not ${want}`
-      )
-      let title = `### Factory intake: ${decision}`
-      if (stage === "spec") {
-        ensure(job.agents, "route the job first: sfkit route " + job.id)
-        const i = job.intake!
-        title += ` (risk ${i.risk}, surfaces: ${i.surfaces.join(", ") || "none"})`
-      }
-      this.comment("issue", job.issue, `${title}\n\n${intakeBody()}`)
-      if (stage === "needs-info")
-        this.label("issue", job.issue, { add: labels.needs_info })
-      else if (stage === "rejected")
-        this.label("issue", job.issue, { remove: labels.queue })
-      else {
-        this.run(["git", "fetch", "origin", base])
-        mkdirSync(dirname(job.worktree), { recursive: true })
-        this.run([
-          "git",
-          "worktree",
-          "add",
-          "-b",
-          job.branch,
-          job.worktree,
-          `origin/${base}`,
-        ])
-      }
-    } else if (old === "needs-info") {
-      this.requireSlot(job.id)
-      // Fetch the issue before archiving intake.md, so a GitHub failure leaves
-      // the job as it was and the move can simply run again.
-      this.writeIssueMd(job)
-      if (existsSync(f("intake.md"))) {
-        const k =
-          readdirSync(d).filter((n) => /^intake-.*\.md$/.test(n)).length + 1
-        renameSync(f("intake.md"), f(`intake-${k}.md`))
-      }
-      job.intake = null
-      this.label("issue", job.issue, { remove: labels.needs_info })
-    } else if (old === "spec") {
-      ensure(existsSync(f("spec.md")), "spec.md doesn't exist")
+      (old !== "intake" || existsSync(this.file(job, "rejection.md")))
+    )
+      this.finishRejected(job)
+    else if (old === "intake") this.leaveIntake(job, stage)
+    else if (old === "needs-info") this.resumeIntake(job)
+    else if (old === "spec") {
+      ensure(existsSync(this.file(job, "spec.md")), "spec.md doesn't exist")
       this.nextRound(job)
-    } else if (old === "build" && stage === "gate") {
-      const status = firstLine(f("build.md"))
-      ensure(
-        status === "STATUS: READY",
-        `build.md starts with ${quoteOrNone(status)}, not STATUS: READY`
-      )
-      ensure(
-        !this.git(job, ["status", "--porcelain"]).stdout.trim(),
-        "the worktree has uncommitted changes"
-      )
-      ensure(
-        Number(
-          this.git(job, ["rev-list", "--count", `origin/${base}..HEAD`]).stdout
-        ) > 0,
-        `${job.branch} has no commits on top of origin/${base}`
-      )
-      this.git(job, ["fetch", "origin", job.branch], false)
-      const head = this.git(job, ["rev-parse", "HEAD"]).stdout.trim()
-      const res = this.git(job, ["rev-parse", `origin/${job.branch}`], false)
-      const remote = res.code === 0 ? res.stdout.trim() : ""
-      ensure(
-        head === remote,
-        `${job.branch} isn't pushed: local ${head.slice(0, 7)}, origin ${remote.slice(0, 7) || "missing"}`
-      )
-      if (!job.pr) {
-        const prs = this.ghJson<{ number: number; url: string }[]>(
-          "pr",
-          "list",
-          "--head",
-          job.branch,
-          "--state",
-          "open",
-          "--json",
-          "number,url"
-        )
-        ensure(
-          prs.length === 1,
-          `expected one open PR from ${job.branch}, found ${prs.length}`
-        )
-        job.pr = prs[0]!.number
-        job.pr_url = prs[0]!.url
-      }
     } else if (old === "build") {
-      // → needs-human
-      const status = firstLine(f("build.md"))
-      ensure(
-        status === "STATUS: BLOCKED",
-        `build.md starts with ${quoteOrNone(status)}, not STATUS: BLOCKED`
-      )
-      this.escalate(
-        job,
-        "The builder is blocked:\n\n" +
-          (section(f("build.md"), "Blocked") ?? "(no Blocked section)")
-      )
-    } else if (old === "gate") {
-      const checks = join(this.roundDir(job), "checks.md")
-      ensure(existsSync(checks), `run the gate first: sfkit gate ${job.id}`)
-      const h = header(checks)
-      ensure(
-        h.COMMIT === this.git(job, ["rev-parse", "HEAD"]).stdout.trim(),
-        "checks.md was written for another commit; run the gate again"
-      )
-      if (stage === "review") {
-        ensure(h.GATE === "PASS", "the gate didn't pass")
-        if (job.first_review === undefined) {
-          job.first_review = job.round
-          // A first-review reviewer such as CodeRabbit reviews only ready PRs: with one configured,
-          // the draft becomes ready once it first passes the gate.
-          const once = this.config.first_review_reviewers ?? {}
-          if (
-            Object.keys(once).length &&
-            job.pr &&
-            this.ghJson("pr", "view", String(job.pr), "--json", "isDraft")
-              .isDraft
-          )
-            this.gh("pr", "ready", String(job.pr))
-        }
-        job.reviews = Object.fromEntries(
-          this.reviewers(job).map((r) => [r, "pending"])
-        )
-      } else {
-        ensure(h.GATE === "FAIL", "the gate passed")
-        const last = lastRound()
-        ensure(
-          last === (stage === "needs-human"),
-          `round ${job.round} of ${job.round_limit}: go to ${last ? "needs-human" : "build"}`
-        )
-        if (last) {
-          this.escalate(
-            job,
-            `The gate failed in round ${job.round}, the last allowed round. See round-${job.round}/checks.md.`
-          )
-        } else this.nextRound(job)
-      }
-    } else if (old === "review") {
-      this.checkReviewsDone(job)
-      const changes = Object.entries(job.reviews)
-        .filter(([, v]) => v === "CHANGES")
-        .map(([r]) => r)
-      if (stage === "approve") {
-        ensure(!changes.length, `reviews want CHANGES: ${changes.join(", ")}`)
-      } else {
-        ensure(changes.length, "every review passed")
-        const last = lastRound()
-        ensure(
-          last === (stage === "needs-human"),
-          `round ${job.round} of ${job.round_limit}: go to ${last ? "needs-human" : "build"}`
-        )
-        if (last) {
-          this.escalate(
-            job,
-            `Review rounds exhausted. Outstanding CHANGES in round-${job.round}/ from: ${changes.join(", ")}.`
-          )
-        } else this.nextRound(job)
-      }
-    } else if (old === "approve") {
-      const want = stage === "merging" ? "APPROVE" : "ESCALATE"
-      const line = firstLine(f("decision.md"))
-      ensure(
-        line === want,
-        `decision.md starts with ${quoteOrNone(line)}, not ${want}`
-      )
-    } else if (old === "merging" && stage === "build") {
-      // → build: one extra round to resolve a conflict with the base.
-      ensure(
-        existsSync(f("conflict.md")) && !job.rebased,
-        "only a first merge conflict sends the job back to the builder"
-      )
-      job.rebased = true
-      job.round_limit += 1
-      this.nextRound(job)
-    } else if (old === "needs-human") {
-      ensure(
-        this.hasPendingFeedback(job),
-        "use `job feedback` to send a job back to the builder"
-      )
-      this.requireSlot(job.id)
-      job.round_limit = job.round + this.config.max_rounds
-      this.nextRound(job)
-      this.label("issue", job.issue, { remove: labels.needs_human })
-    }
+      if (stage === "gate") this.submitBuild(job)
+      else this.escalateBlockedBuild(job)
+    } else if (old === "gate") this.leaveGate(job, stage)
+    else if (old === "review") this.leaveReview(job, stage)
+    else if (old === "approve") this.leaveApprove(job, stage)
+    else if (old === "merging") {
+      if (stage === "build") this.startConflictRound(job)
+      else this.requireFirstLine(job, "decision.md", "ESCALATE")
+    } else if (old === "needs-human") this.resumeWithFeedback(job)
 
-    if (stage === "needs-human") {
-      const body = `### Factory: needs a human\n\n${afterFirstLine(readFileSync(f("decision.md"), "utf8"))}`
-      if (job.pr) {
-        if (
-          this.ghJson("pr", "view", String(job.pr), "--json", "isDraft").isDraft
-        )
-          this.gh("pr", "ready", String(job.pr))
-        this.comment("pr", job.pr, body)
-      } else this.comment("issue", job.issue, body)
-      this.label("issue", job.issue, { add: labels.needs_human })
-    }
+    if (stage === "needs-human") this.announceNeedsHuman(job)
 
     if (TERMINAL.has(stage) && existsSync(job.worktree)) {
       this.run(["git", "worktree", "remove", "--force", job.worktree])
@@ -982,94 +983,112 @@ export class Factory {
       "number,title"
     )
     const openNumbers = new Set(issues.map((i) => i.number))
-    type Row = [string, number, string, string, string]
-    const runningRows: Row[] = []
-    const repliedRows: Row[] = []
-    const newRows: Row[] = []
-    const otherRows: Row[] = []
+    const running: QueueRow[] = []
+    const replied: QueueRow[] = []
+    const fresh: QueueRow[] = []
+    const others: QueueRow[] = []
+    const row = (
+      action: QueueAction,
+      issue: number,
+      job: Job | null,
+      note: string
+    ): QueueRow => ({ action, issue, job, note })
     for (const issue of [...issues].sort((a, b) => a.number - b.number)) {
       const n = issue.number
-      const j = jobs.get(n)
+      const j = jobs.get(n) ?? null
       if (!j) {
         const blockers = this.openBlockers(n)
         if (blockers.length)
-          otherRows.push([
-            "wait",
-            n,
-            "-",
-            "-",
-            `blocked by ${blockers.map((b) => `#${b}`).join(", ")}`,
-          ])
-        else newRows.push(["new", n, "-", "-", issue.title])
+          others.push(
+            row(
+              "wait",
+              n,
+              null,
+              `blocked by ${blockers.map((b) => `#${b}`).join(", ")}`
+            )
+          )
+        else fresh.push(row("new", n, null, issue.title))
       } else if (j.stage === "needs-info") {
         if (this.repliedSinceQuestion(this.fetchIssue(n)))
-          repliedRows.push(["resume", n, j.id, j.stage, "author replied"])
-        else
-          otherRows.push(["wait", n, j.id, j.stage, "waiting for the author"])
+          replied.push(row("resume", n, j, "author replied"))
+        else others.push(row("wait", n, j, "waiting for the author"))
       } else if (j.stage === "needs-human") {
-        if (this.hasPendingFeedback(j)) {
-          repliedRows.push(["resume", n, j.id, j.stage, "feedback given"])
-          continue
-        }
-        otherRows.push([
-          "wait",
-          n,
-          j.id,
-          j.stage,
-          j.pr ? `merge PR #${j.pr}, or give feedback` : "give feedback",
-        ])
+        if (this.hasPendingFeedback(j))
+          replied.push(row("resume", n, j, "feedback given"))
+        else
+          others.push(
+            row(
+              "wait",
+              n,
+              j,
+              j.pr ? `merge PR #${j.pr}, or give feedback` : "give feedback"
+            )
+          )
       } else if (j.stage === "rejected") {
-        otherRows.push([
-          "skip",
-          n,
-          j.id,
-          j.stage,
-          `rejected; delete factory/jobs/${j.id} to retry`,
-        ])
+        others.push(
+          row("skip", n, j, `rejected; delete factory/jobs/${j.id} to retry`)
+        )
       } else if (j.stage === "merged") {
-        otherRows.push(["skip", n, j.id, j.stage, "merged"])
+        others.push(row("skip", n, j, "merged"))
       } else {
-        runningRows.push(["resume", n, j.id, j.stage, `round ${j.round}`])
+        running.push(row("resume", n, j, `round ${j.round}`))
       }
     }
     for (const [n, j] of [...jobs.entries()].sort((a, b) => a[0] - b[0])) {
-      if (
-        !openNumbers.has(n) &&
-        !TERMINAL.has(j.stage) &&
-        !WAITING.has(j.stage)
-      ) {
-        // It still holds a slot: stop its agents, then `job reject` it.
-        otherRows.push([
-          "drop",
-          n,
-          j.id,
-          j.stage,
-          `issue is closed or no longer labeled ${this.labels.queue}`,
-        ])
-      }
+      // It still holds a slot: stop its agents, then `job reject` it.
+      if (!openNumbers.has(n) && holdsSlot(j.stage))
+        others.push(
+          row(
+            "drop",
+            n,
+            j,
+            `issue is closed or no longer labeled ${this.labels.queue}`
+          )
+        )
     }
     // Jobs already in a running stage hold a slot whether or not an agent is on them.
     let slots = this.config.concurrency - this.running(jobs.values()).length
-    const rows: Row[] = [...runningRows]
-    for (const row of [...repliedRows, ...newRows]) {
+    const rows = [...running]
+    for (const waiting of [...replied, ...fresh]) {
       if (slots > 0) {
-        rows.push(row)
+        rows.push(waiting)
         slots -= 1
       } else
-        rows.push([
-          "hold",
-          row[1],
-          row[2],
-          row[3],
-          `concurrency ${this.config.concurrency} reached`,
-        ])
+        rows.push({
+          ...waiting,
+          action: "hold",
+          note: `concurrency ${this.config.concurrency} reached`,
+        })
     }
-    for (const row of [...rows, ...otherRows]) this.out(row.join("\t"))
+    for (const r of [...rows, ...others])
+      this.out(
+        [r.action, r.issue, r.job?.id ?? "-", r.job?.stage ?? "-", r.note].join(
+          "\t"
+        )
+      )
   }
 
   cmdMerge(job: Job) {
     this.sync(job)
-    if (job.stage === "approve") this.save(this.advance(job, "merging"))
+    if (job.stage === "approve") {
+      const human =
+        firstLine(this.file(job, "decision.md")) === "APPROVE"
+          ? this.humanChanges(job)
+          : []
+      if (human.length) {
+        this.escalateDecision(
+          job,
+          "The approver would merge this, but it changes paths a human always decides on " +
+            `(\`human_paths\` in factory/config.json):\n\n${human.map((h) => `- \`${h}\``).join("\n")}`
+        )
+        this.save(this.advance(job, "needs-human"))
+        this.out(
+          `${job.id}: needs-human: touches human paths: ${human.join(", ")}`
+        )
+        return
+      }
+      this.save(this.advance(job, "merging"))
+    }
     if (job.stage !== "merging")
       throw new Refused(`${job.id} is in ${job.stage}, not approve or merging`)
     if (job.pr && this.prState(job) === "MERGED") {
@@ -1091,11 +1110,11 @@ export class Factory {
     if (merged.code !== 0) {
       this.git(job, ["merge", "--abort"], false)
       const why = `The branch conflicts with ${this.base}:\n\n\`\`\`\n${merged.stdout.trim()}\n\`\`\``
-      if (job.rebased) return fail(why)
-      writeFileSync(join(this.jobDir(job.id), "conflict.md"), why + "\n")
+      if (job.conflict_round_used) return fail(why)
+      writeFileSync(this.file(job, "conflict.md"), why + "\n")
       this.save(this.advance(this.sync(job), "build"))
       this.out(
-        `${job.id}: build: conflicts with ${this.base}, rebase round ${job.round}`
+        `${job.id}: build: conflicts with ${this.base}, conflict round ${job.round}`
       )
       return
     }
@@ -1109,10 +1128,7 @@ export class Factory {
     const checked = this.git(job, ["rev-parse", "HEAD"]).stdout.trim()
     try {
       this.git(job, ["push", "origin", job.branch])
-      if (
-        this.ghJson("pr", "view", String(job.pr), "--json", "isDraft").isDraft
-      )
-        this.gh("pr", "ready", String(job.pr))
+      this.readyPr(job)
       this.gh(
         "pr",
         "merge",
@@ -1125,12 +1141,7 @@ export class Factory {
       if (!(e instanceof Refused)) throw e
       return fail(`The merge failed:\n\n\`\`\`\n${e.message}\n\`\`\``)
     }
-    // GitHub may already have deleted the branch on merge.
-    this.run(
-      ["git", "push", "origin", "--delete", job.branch],
-      this.repo,
-      false
-    )
+    this.deleteRemoteBranch(job)
     this.save(this.advance(this.sync(job), "merged"))
     this.out(`${job.id}: merged PR #${job.pr}`)
   }
@@ -1139,11 +1150,9 @@ export class Factory {
     if (job.stage !== "needs-human")
       throw new Refused(`${job.id} is in ${job.stage}, not needs-human`)
     if (!text.trim()) throw new Refused("no feedback on stdin")
-    const d = this.jobDir(job.id)
-    const k =
-      readdirSync(d).filter((n) => /^feedback-.*\.md$/.test(n)).length + 1
+    const k = this.nextNumbered(job, "feedback")
     writeFileSync(
-      join(d, `feedback-${k}.md`),
+      this.file(job, `feedback-${k}.md`),
       `# Feedback ${k}\n\nFrom @${this.operator()} after the job escalated.\n\n${text.trim()}\n`
     )
     const busy = this.running(this.snapshot()).filter((j) => j.id !== job.id)
@@ -1163,7 +1172,7 @@ export class Factory {
       throw new Refused(`${job.id} is already ${job.stage}`)
     if (!text.trim()) throw new Refused("no reason on stdin")
     writeFileSync(
-      join(this.jobDir(job.id), "rejection.md"),
+      this.file(job, "rejection.md"),
       `REJECTED\n\nBy @${this.operator()} while the job was ${job.stage}.\n\n${text.trim()}\n`
     )
     this.save(this.advance(this.sync(job), "rejected"))
@@ -1199,12 +1208,10 @@ export class Factory {
   }
 
   elapsed(job: Job): string {
-    const start = Date.parse(job.started)
-    const end = job.ended ? Date.parse(job.ended) : this.now().getTime()
-    const minutes = Math.floor((end - start) / 60000)
-    return minutes >= 60
-      ? `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`
-      : `${minutes}m`
+    return elapsed(
+      new Date(job.started),
+      job.ended ? new Date(job.ended) : this.now()
+    )
   }
 
   cmdSummary(args: string[]) {
@@ -1217,7 +1224,7 @@ export class Factory {
       rows.push([
         j.id,
         `#${j.issue}`,
-        j.stage,
+        j.notice ? `${j.stage} (notice)` : j.stage,
         String(j.round),
         j.pr ? `#${j.pr}` : "-",
         formatTokens(j.tokens),
@@ -1274,26 +1281,12 @@ export class Factory {
   }
 }
 
-/** The prompt in a transcript's first line, or "" when it has none (a forked agent starts with a context reference). */
-function promptText(line: string): string {
-  let content: unknown
-  try {
-    content = JSON.parse(line)?.message?.content
-  } catch {
-    return ""
-  }
-  if (typeof content === "string") return content
-  if (!Array.isArray(content)) return ""
-  return content
-    .filter((b: unknown) => b && typeof b === "object")
-    .map((b: { text?: string }) => b.text ?? "")
-    .join(" ")
-}
-
 export function cli(argv: string[]) {
-  const factory = new Factory()
+  // Usage needs no project: print it before looking for factory/config.json.
+  if (!argv.length || argv[0] === "-h" || argv[0] === "--help")
+    return console.log(USAGE)
   try {
-    factory.main(argv, () => readFileSync(0, "utf8"))
+    new Factory().main(argv, () => readFileSync(0, "utf8"))
   } catch (e) {
     if (!(e instanceof Refused)) throw e
     exitWith("job", e.message, 1)
