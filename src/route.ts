@@ -17,7 +17,9 @@ import {
 
 export const USAGE = `Map intake's risk and surfaces to the job's agent set.
 
-Usage: route <job-id>
+Usage: route <job>
+
+<job> is a job id (004-dark-mode) or an issue number (12).
 
 Reads \`risk\` and \`surfaces\` from intake.md (through job.json), looks them up in
 config.json's \`routing\` and \`surface_reviewers\` tables, and records the result
@@ -58,11 +60,12 @@ export function routeReviewers(
 
 export function cli(argv: string[]) {
   const die: (msg: string) => never = (msg) => exitWith("route", msg, 1)
-  if (argv.length !== 1) die("usage: route <job-id>")
-  const jobId = argv[0]!
+  if (argv.length !== 1) die("usage: route <job>")
   const factory = join(findRepo(), "factory")
-  let res = realRunner(sfkit("job", "sync", jobId))
+  let res = realRunner(sfkit("job", "sync", argv[0]!))
   if (res.code !== 0) die(res.stderr.trim())
+  // `job sync` takes an issue number too, and answers `<job-id>: …`.
+  const jobId = res.stdout.split(":", 1)[0]!.trim()
   const job = readJob<{ intake: Intake | null }>(factory, jobId)
   if (!job.intake) die(`${jobId} has no intake.md`)
   let reviewers: Reviewers = {}

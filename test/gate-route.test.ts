@@ -22,15 +22,19 @@ describe("fnmatch", () => {
 
 describe("protectedChanges", () => {
   test("flags every protected path a branch touches, on both sides of a rename", () => {
-    const diff = [
-      "M\tfactory/checks.sh",
-      "A\tfactory/new-file.ts",
-      "D\t.claude/agents/approver.md",
-      "R087\tfactory/bin/job\tfactory/bin/job2",
-      "R100\tapp/web/src/agent.md\t.claude/agents/agent.md",
-      "C090\tapp/web/a.ts\tapp/web/b.ts",
-      "M\tapp/web/src/App.tsx",
-    ].join("\n")
+    // `git diff --name-status -z`: NUL after every field, paths as they are.
+    const diff =
+      [
+        ["M", "factory/checks.sh"],
+        ["A", "factory/new-file.ts"],
+        ["D", ".claude/agents/approver.md"],
+        ["R087", "factory/bin/job", "factory/bin/job2"],
+        ["R100", "app/web/src/agent.md", ".claude/agents/agent.md"],
+        ["C090", "app/web/a.ts", "app/web/b.ts"],
+        ["M", "app/web/src/App.tsx"],
+      ]
+        .flat()
+        .join("\0") + "\0"
     expect(protectedChanges(diff, CONFIG.protected_paths)).toEqual([
       "M factory/checks.sh",
       "A factory/new-file.ts",
@@ -39,6 +43,12 @@ describe("protectedChanges", () => {
       "R factory/bin/job2",
       "R .claude/agents/agent.md",
     ])
+  })
+
+  test("flags a protected path whose name git would quote", () => {
+    expect(
+      protectedChanges("A\0factory/é tab\there.sh\0", CONFIG.protected_paths)
+    ).toEqual(["A factory/é tab\there.sh"])
   })
 })
 
@@ -56,7 +66,7 @@ describe("gate", () => {
     )
     const fake = new FakeRunner()
       .on("git rev-parse HEAD", { stdout: "abcdef1234\n" })
-      .on("git diff --name-status origin/main...HEAD", { stdout: diff })
+      .on("git diff --name-status -z origin/main...HEAD", { stdout: diff })
       .on("bash", {
         code: checksExit,
         stdout: "lint ok\n",
@@ -90,7 +100,7 @@ describe("gate", () => {
 
   test("a failing checks.sh or a protected change fails, as merge-checks with --merge", () => {
     expect(setupGate(1).gate.gate("001-x", false).verdict).toBe("FAIL")
-    const { gate, jobDir } = setupGate(0, "M\tfactory/config.json\n")
+    const { gate, jobDir } = setupGate(0, "M\0factory/config.json\0")
     const res = gate.gate("001-x", true)
     expect(res.verdict).toBe("FAIL")
     expect(res.line).toContain("protected paths changed: M factory/config.json")
@@ -165,6 +175,17 @@ describe("gate", () => {
         stderr: "pipe",
       }).exitCode
     ).toBe(1)
+  })
+
+  test("job and gate print their usage without a factory/config.json", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "no-config-"))
+    Bun.spawnSync(["git", "init", "-q"], { cwd })
+    const job = Bun.spawnSync(sfkit("job"), { cwd, stdout: "pipe" })
+    expect(job.exitCode).toBe(0)
+    expect(job.stdout.toString()).toStartWith("The only writer of")
+    const gate = Bun.spawnSync(sfkit("gate"), { cwd, stderr: "pipe" })
+    expect(gate.exitCode).toBe(2)
+    expect(gate.stderr.toString()).toStartWith("gate: The deterministic gate")
   })
 })
 

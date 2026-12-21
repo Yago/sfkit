@@ -21,8 +21,8 @@ sfkit is largely inspired by the
 
 ## How it fits together
 
-The factory has three parts. The **engine** is this package. The **project kit** is what
-`sfkit init` copies into a project, which owns it from then on. The **runtime state** is what the
+The factory has three parts. The **engine** is what sfkit ships. The **project kit** is what
+`sfkit init` seeds in a project, which owns it from then on. The **runtime state** is what the
 factory writes while it works, and git ignores it.
 
 ```mermaid
@@ -89,6 +89,7 @@ stateDiagram-v2
   approve --> merging: APPROVE
   merging --> build: first merge conflict
   merging --> merged
+  merging --> needs_human: gate, merge or second conflict
   approve --> needs_human: ESCALATE
   build --> needs_human: BLOCKED
   gate --> needs_human: FAIL, last round
@@ -102,7 +103,15 @@ stateDiagram-v2
 
 Any unfinished job can also move to `rejected`, and to `merged` as soon as its pull request is
 merged on GitHub. A round is one build → gate → review pass; a job gets at most `max_rounds` of
-them before it goes to `needs-human`.
+them before it goes to `needs-human`. Two things add to that budget: a first merge conflict gives
+one extra round, and feedback on a `needs-human` job starts a fresh budget.
+
+Each round's `build.md` and `decision.md` move into its `round-<N>/` folder when the next round
+starts, so a move is only ever justified by a file written in the job's current round.
+
+An issue with an open GitHub "blocked by" dependency waits in the queue until its blockers are
+closed. A running job whose issue was closed or lost the `factory` label shows as `drop` in
+`sfkit job queue`: it still holds a slot until it is rejected.
 
 ## Install
 
@@ -155,7 +164,8 @@ The skill and the agents call the engine's commands themselves:
 ```text
 sfkit job <command> …     the only writer of factory/jobs/<id>/job.json
 sfkit gate <job-id>       run factory/checks.sh in the job's worktree
-sfkit route <job-id>      risk + surfaces → the job's reviewers
+sfkit gate --hook         the builder's Stop hook: one nudge when checks.sh fails
+sfkit route <job>         risk + surfaces → the job's reviewers
 ```
 
 sfkit works from the repository around the current directory. From a job's worktree, it uses the

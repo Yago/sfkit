@@ -9,10 +9,19 @@ import {
 import { join } from "node:path"
 import { type Config, Refused, sfkit } from "../src/common.ts"
 import { MARKER, slugify } from "../src/job.ts"
+import { reclaimStaleLock } from "../src/lock.ts"
 import { type Setup, issue, makeJob, setup, write } from "./helpers.ts"
 
 let s: Setup
 afterEach(() => s?.factory.releaseLocks())
+
+/** The factory's question on an issue, and the author's reply. */
+const ASK = {
+  author: { login: "operator" },
+  body: `${MARKER}\n?`,
+  createdAt: "t1",
+}
+const ANSWER = { author: { login: "author" }, body: "Voilà", createdAt: "t2" }
 
 const ACCEPT =
   "DECISION: ACCEPT\nRISK: low\nSURFACES: ui\nRESCOPED: no\n\n## Summary\n- ok\n"
@@ -650,14 +659,14 @@ describe("merge", () => {
     expect(s.fake.called("git merge --abort")).toHaveLength(1)
     const next = s.factory.load(job.id)
     expect(next.stage).toBe("build")
-    expect(next.rebased).toBe(true)
+    expect(next.conflict_round_used).toBe(true)
     expect(next.round).toBe(4)
     expect(next.round_limit).toBe(4)
     expect(
       readFileSync(join(s.factory.jobDir(job.id), "conflict.md"), "utf8")
     ).toContain("Merge conflict in a.ts")
     expect(s.out).toEqual([
-      "001-some-feature: build: conflicts with main, rebase round 4",
+      "001-some-feature: build: conflicts with main, conflict round 4",
     ])
   })
 
@@ -668,7 +677,7 @@ describe("merge", () => {
       round: 1,
       agents: reviewers,
       pr: 42,
-      rebased: true,
+      conflict_round_used: true,
     })
     write(s, job, "decision.md", "APPROVE\n")
     s.fake
@@ -748,8 +757,7 @@ describe("robustness", () => {
     // B reads the stale lock, then A reclaims it and locks the job.
     s.factory.load(job.id)
     const taken = readFileSync(lock, "utf8")
-    const b = setup().factory
-    const reclaim = (seen: string) => b["reclaimStaleLock"](lock, seen)
+    const reclaim = (seen: string) => reclaimStaleLock(lock, seen)
     // A's marker for that token is held by a live process: B waits.
     expect(reclaim(stale)).toBe(false)
     expect(readFileSync(lock, "utf8")).toBe(taken)
@@ -799,9 +807,71 @@ describe("robustness", () => {
     s.fake.on("gh issue view 7", { code: 1, stderr: "HTTP 502" })
     expect(() => adv(job, "intake")).toThrow("HTTP 502")
     expect(existsSync(join(s.factory.jobDir(job.id), "intake.md"))).toBe(true)
-    s.fake.json("gh issue view 7", issue(7))
+    s.fake.json("gh issue view 7", issue(7, { comments: [ASK, ANSWER] }))
     expect(adv(job, "intake").stage).toBe("intake")
     expect(existsSync(join(s.factory.jobDir(job.id), "intake-1.md"))).toBe(true)
+  })
+
+  test("needs-info → intake waits for a reply to the factory's question", () => {
+    s = setup()
+    const job = makeJob(s, { stage: "needs-info" })
+    write(s, job, "intake.md", "DECISION: NEEDS-INFO\n\n## Summary\n- ?\n")
+    s.fake.json("gh issue view 7", issue(7, { comments: [ASK] }))
+    expect(() => adv(job, "intake")).toThrow(
+      "no reply on issue #7 since the factory's question"
+    )
+    expect(existsSync(join(s.factory.jobDir(job.id), "intake.md"))).toBe(true)
+    expect(s.fake.called("gh issue edit")).toHaveLength(0)
+  })
+
+  test("a new round files the last round's build.md and decision.md, so they justify nothing later", () => {
+    s = setup()
+    const job = makeJob(s, {
+      stage: "merging",
+      round: 1,
+      agents: reviewers,
+      pr: 42,
+    })
+    write(s, job, "build.md", "STATUS: READY\n")
+    write(s, job, "decision.md", "APPROVE\n\n## Why\nFine.\n")
+    write(s, job, "conflict.md", "The branch conflicts with main\n")
+    const next = adv(job, "build")
+    expect(next.round).toBe(2)
+    const dir = s.factory.jobDir(job.id)
+    expect(existsSync(join(dir, "build.md"))).toBe(false)
+    expect(existsSync(join(dir, "decision.md"))).toBe(false)
+    expect(
+      readFileSync(join(dir, "round-1", "decision.md"), "utf8")
+    ).toStartWith("APPROVE")
+    expect(readFileSync(join(dir, "round-1", "build.md"), "utf8")).toStartWith(
+      "STATUS: READY"
+    )
+    // The builder hasn't reported on the conflict round, and no approver saw it.
+    expect(() => adv(next, "gate")).toThrow(
+      "build.md starts with None, not STATUS: READY"
+    )
+    next.stage = "approve"
+    expect(() => adv(next, "merging")).toThrow(
+      "decision.md starts with None, not APPROVE"
+    )
+  })
+
+  test("merging → needs-human needs an escalation, not the approval", () => {
+    s = setup()
+    const job = makeJob(s, {
+      stage: "merging",
+      round: 1,
+      agents: reviewers,
+      pr: 42,
+    })
+    write(s, job, "decision.md", "APPROVE\n\n## Why\nFine.\n")
+    expect(() => adv(job, "needs-human")).toThrow(
+      "decision.md starts with 'APPROVE', not ESCALATE"
+    )
+    expect(s.fake.called("gh pr comment")).toHaveLength(0)
+    s.factory.escalate(job, "The merge failed.")
+    s.fake.json("gh pr view 42 --json isDraft", { isDraft: false })
+    expect(adv(job, "needs-human").stage).toBe("needs-human")
   })
 
   test("feedback without a free slot is saved and resumed by the queue later", () => {

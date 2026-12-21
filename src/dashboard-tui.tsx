@@ -25,7 +25,6 @@ import {
   fileLabel,
   flag,
   jobs as readJobs,
-  LIVE,
   primaryUrl,
   roundChips,
   sortFiles,
@@ -36,13 +35,15 @@ import {
   type Job,
   type Tone,
 } from "./dashboard.ts"
+import { TERMINAL, holdsSlot } from "./stage.ts"
 
 /** The project's factory/ folder, set by cli() before the first render. */
 let ROOT = ""
 const DEBOUNCE_MS = 200
 const FALLBACK_MS = 10_000
 
-const C = {
+/** The board's palette. */
+const COLOR = {
   bg: "#14151b",
   panel: "#1a1c24",
   card: "#20222c",
@@ -58,16 +59,16 @@ const C = {
 }
 
 const TONE: Record<Tone, string> = {
-  good: C.pass,
-  warn: C.changes,
-  stop: C.human,
+  good: COLOR.pass,
+  warn: COLOR.changes,
+  stop: COLOR.human,
 }
 
 function chipColor(chip: Chip): string {
-  if (chip.verdict === "PASS") return C.pass
-  if (chip.verdict === "CHANGES") return C.changes
-  if (chip.verdict === "FAIL" || chip.verdict === "invalid") return C.human
-  return chip.waiting ? C.active : C.faint
+  if (chip.verdict === "PASS") return COLOR.pass
+  if (chip.verdict === "CHANGES") return COLOR.changes
+  if (chip.verdict === "FAIL" || chip.verdict === "invalid") return COLOR.human
+  return chip.waiting ? COLOR.active : COLOR.faint
 }
 
 // ---- Data ----------------------------------------------------------------
@@ -142,7 +143,7 @@ const onClick = (fn: () => void) => ({
 
 function Links({ job }: { job: Job }) {
   return (
-    <text fg={C.muted}>
+    <text fg={COLOR.muted}>
       {job.issue_url ? (
         <a href={job.issue_url}>issue #{job.issue}</a>
       ) : (
@@ -165,7 +166,7 @@ function Links({ job }: { job: Job }) {
 function Chips({ chips, round }: { chips: Chip[]; round: number }) {
   return (
     <text>
-      <span fg={C.faint}>R{round} </span>
+      <span fg={COLOR.faint}>R{round} </span>
       {chips.map((chip, i) => (
         <span key={i} fg={chipColor(chip)}>
           {chip.verdict === "PASS"
@@ -189,9 +190,9 @@ function Card({
   selected: boolean
   onOpen: () => void
 }) {
-  const live = LIVE.has(job.stage)
+  const live = holdsSlot(job.stage)
   const human = job.stage === "needs-human"
-  const done = job.stage === "merged" || job.stage === "rejected"
+  const done = TERMINAL.has(job.stage)
   const [num, ...slug] = job.id.split("-")
   const f = flag(job)
   const risk = job.intake?.risk
@@ -201,41 +202,41 @@ function Card({
       id={`card-${job.id}`}
       border
       borderStyle="rounded"
-      borderColor={selected ? C.active : human ? C.human : C.line}
-      backgroundColor={C.card}
+      borderColor={selected ? COLOR.active : human ? COLOR.human : COLOR.line}
+      backgroundColor={COLOR.card}
       paddingX={1}
       marginBottom={1}
       flexDirection="column"
       {...onClick(onOpen)}
     >
-      <text fg={C.faint}>
-        {live ? <span fg={C.active}>● </span> : null}
+      <text fg={COLOR.faint}>
+        {live ? <span fg={COLOR.active}>● </span> : null}
         <span>
           {num} · {slug.join("-")}
         </span>
         {f ? (
-          <span fg={f.tone === "human" ? C.human : C.changes}>
+          <span fg={f.tone === "human" ? COLOR.human : COLOR.changes}>
             {" "}
             {f.text.toUpperCase()}
           </span>
         ) : null}
       </text>
-      <text fg={done ? C.muted : C.text}>
+      <text fg={done ? COLOR.muted : COLOR.text}>
         <strong>{job.title}</strong>
       </text>
       <Links job={job} />
       {rounds.map((n) => (
         <Chips key={n} round={n} chips={roundChips(job, n)} />
       ))}
-      <text fg={C.muted}>
+      <text fg={COLOR.muted}>
         {risk ? (
           <span
             fg={
               risk === "high"
-                ? C.human
+                ? COLOR.human
                 : risk === "medium"
-                  ? C.changes
-                  : C.muted
+                  ? COLOR.changes
+                  : COLOR.muted
             }
           >
             {risk}{" "}
@@ -245,7 +246,7 @@ function Card({
         <span>{elapsed(job)}</span>
       </text>
       {human ? (
-        <text fg={C.faint}>
+        <text fg={COLOR.faint}>
           {job.pr ? `merge PR #${job.pr} to approve, ` : ""}or give feedback:
           /factory {"<anything>"}
         </text>
@@ -263,23 +264,23 @@ function ColumnView(props: {
   const { column, jobs, selected, onOpen } = props
   const color =
     column.tone === "human"
-      ? C.human
+      ? COLOR.human
       : column.tone === "merged"
-        ? C.merged
-        : C.text
+        ? COLOR.merged
+        : COLOR.text
   return (
     <box flexGrow={1} flexBasis={0} minWidth={0} flexDirection="column">
       <box
         flexDirection="row"
         border={["bottom"]}
-        borderColor={column.tone === "human" ? C.human : C.line}
+        borderColor={column.tone === "human" ? COLOR.human : COLOR.line}
         marginBottom={1}
       >
         <text fg={color} flexShrink={0}>
           <strong>{column.label}</strong>
         </text>
         <text
-          fg={C.faint}
+          fg={COLOR.faint}
           flexGrow={1}
           flexShrink={1}
           height={1}
@@ -288,7 +289,7 @@ function ColumnView(props: {
         >
           {column.who}
         </text>
-        <text fg={C.muted} flexShrink={0} paddingLeft={1}>
+        <text fg={COLOR.muted} flexShrink={0} paddingLeft={1}>
           {jobs.length || ""}
         </text>
       </box>
@@ -302,7 +303,7 @@ function ColumnView(props: {
           />
         ))
       ) : (
-        <text fg={C.faint}>—</text>
+        <text fg={COLOR.faint}>—</text>
       )}
     </box>
   )
@@ -318,7 +319,7 @@ function Document({
   syntax: SyntaxStyle
 }) {
   if (text === null)
-    return <text fg={C.muted}>Intake hasn’t written anything yet.</text>
+    return <text fg={COLOR.muted}>Intake hasn’t written anything yet.</text>
   const doc = documentParts(text)
   return (
     <box flexDirection="column">
@@ -336,15 +337,15 @@ function Document({
       ) : null}
       {doc.head ? (
         <box paddingX={1} marginBottom={1}>
-          <text fg={C.muted}>{doc.head}</text>
+          <text fg={COLOR.muted}>{doc.head}</text>
         </box>
       ) : null}
       {doc.summary ? (
         <box
           border
-          borderColor={C.line}
+          borderColor={COLOR.line}
           title=" Summary "
-          titleColor={C.active}
+          titleColor={COLOR.active}
           paddingX={1}
           marginBottom={1}
         >
@@ -376,16 +377,16 @@ function Drawer(props: {
     return (
       <box key={f} flexDirection="column" {...onClick(() => onFile(f))}>
         {head ? (
-          <text fg={C.faint} marginTop={head === "Job" ? 0 : 1}>
+          <text fg={COLOR.faint} marginTop={head === "Job" ? 0 : 1}>
             {head.toUpperCase()}
           </text>
         ) : null}
         <text
-          fg={f === path ? C.text : C.muted}
-          bg={f === path ? C.card : undefined}
+          fg={f === path ? COLOR.text : COLOR.muted}
+          bg={f === path ? COLOR.card : undefined}
           wrapMode="none"
         >
-          <span fg={t ? TONE[t] : C.faint}>● </span>
+          <span fg={t ? TONE[t] : COLOR.faint}>● </span>
           {name}
         </text>
       </box>
@@ -399,9 +400,9 @@ function Drawer(props: {
       bottom={0}
       width={narrow ? "100%" : "62%"}
       zIndex={10}
-      backgroundColor={C.panel}
+      backgroundColor={COLOR.panel}
       border={narrow ? false : ["left"]}
-      borderColor={C.line}
+      borderColor={COLOR.line}
       flexDirection="column"
       onMouseUp={(e) => e.stopPropagation()}
     >
@@ -411,20 +412,20 @@ function Drawer(props: {
         paddingX={2}
         paddingTop={1}
         border={["bottom"]}
-        borderColor={C.line}
+        borderColor={COLOR.line}
       >
         <box flexDirection="column" flexGrow={1} flexShrink={1}>
-          <text fg={C.faint}>
+          <text fg={COLOR.faint}>
             {job.id} · {job.stage}
             {job.round ? ` · round ${job.round}` : ""} ·{" "}
             {formatTokens(job.tokens)} tok · {elapsed(job)}
           </text>
-          <text fg={C.text}>
+          <text fg={COLOR.text}>
             <strong>{job.title}</strong>
           </text>
           <Links job={job} />
         </box>
-        <text fg={C.muted} {...onClick(onClose)}>
+        <text fg={COLOR.muted} {...onClick(onClose)}>
           esc ×
         </text>
       </box>
@@ -434,11 +435,11 @@ function Drawer(props: {
           height={narrow ? Math.min(files.length + 1, 6) : undefined}
           flexShrink={0}
           border={narrow ? ["bottom"] : ["right"]}
-          borderColor={C.line}
+          borderColor={COLOR.line}
           paddingX={1}
           paddingTop={1}
         >
-          {list.length ? list : <text fg={C.faint}>No files yet.</text>}
+          {list.length ? list : <text fg={COLOR.faint}>No files yet.</text>}
         </scrollbox>
         <scrollbox
           key={`${job.id}/${path}`}
@@ -557,7 +558,7 @@ export function App() {
       flexDirection="column"
       width="100%"
       height="100%"
-      backgroundColor={C.bg}
+      backgroundColor={COLOR.bg}
     >
       <box
         flexDirection="row"
@@ -566,11 +567,11 @@ export function App() {
         paddingTop={1}
         justifyContent="space-between"
       >
-        <text fg={C.text}>
+        <text fg={COLOR.text}>
           <strong>Software factory</strong>
         </text>
-        <text fg={status.ok ? C.muted : C.human}>
-          <span fg={status.ok ? C.pass : C.human}>● </span>
+        <text fg={status.ok ? COLOR.muted : COLOR.human}>
+          <span fg={status.ok ? COLOR.pass : COLOR.human}>● </span>
           {status.text}
         </text>
       </box>
@@ -579,12 +580,12 @@ export function App() {
           key={p}
           flexShrink={0}
           border
-          borderColor={C.human}
+          borderColor={COLOR.human}
           marginX={2}
           marginTop={1}
           paddingX={1}
         >
-          <text fg={C.human}>{p}</text>
+          <text fg={COLOR.human}>{p}</text>
         </box>
       ))}
       <scrollbox
@@ -622,17 +623,19 @@ export function App() {
         paddingX={2}
         gap={3}
         border={["top"]}
-        borderColor={C.line}
+        borderColor={COLOR.line}
       >
-        {width >= 140 ? <text fg={C.faint}>/factory run</text> : null}
-        {width >= 140 ? <text fg={C.faint}>/factory run {"<n>"}</text> : null}
+        {width >= 140 ? <text fg={COLOR.faint}>/factory run</text> : null}
         {width >= 140 ? (
-          <text fg={C.faint}>/factory {"<anything>"}</text>
+          <text fg={COLOR.faint}>/factory run {"<n>"}</text>
         ) : null}
-        <text fg={C.muted} flexGrow={1} flexShrink={1} wrapMode="none">
+        {width >= 140 ? (
+          <text fg={COLOR.faint}>/factory {"<anything>"}</text>
+        ) : null}
+        <text fg={COLOR.muted} flexGrow={1} flexShrink={1} wrapMode="none">
           {totals(jobs)}
         </text>
-        <text fg={C.faint} flexShrink={0}>
+        <text fg={COLOR.faint} flexShrink={0}>
           {open
             ? "j/k file · ↑↓ scroll · o PR · esc"
             : "←↓↑→ · ⏎ open · o PR · q"}
@@ -668,22 +671,22 @@ export function App() {
 function markdownStyle(renderer: CliRenderer): SyntaxStyle {
   return SyntaxStyle.fromStyles(
     {
-      default: { fg: C.text },
-      conceal: { fg: C.faint },
-      "markup.heading": { fg: C.active, bold: true },
+      default: { fg: COLOR.text },
+      conceal: { fg: COLOR.faint },
+      "markup.heading": { fg: COLOR.active, bold: true },
       "markup.strong": { bold: true },
       "markup.italic": { italic: true },
-      "markup.list": { fg: C.muted },
-      "markup.quote": { fg: C.muted, italic: true },
-      "markup.raw": { fg: C.changes },
-      "markup.link.label": { fg: C.active, underline: true },
-      "markup.link.url": { fg: C.faint },
+      "markup.list": { fg: COLOR.muted },
+      "markup.quote": { fg: COLOR.muted, italic: true },
+      "markup.raw": { fg: COLOR.changes },
+      "markup.link.label": { fg: COLOR.active, underline: true },
+      "markup.link.url": { fg: COLOR.faint },
     },
     renderer.nativeScene
   )
 }
 
-export async function cli(_argv: string[]) {
+export async function cli() {
   ROOT = join(findRepo(), "factory")
   const renderer = await createCliRenderer({
     exitOnCtrlC: false,

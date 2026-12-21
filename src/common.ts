@@ -1,5 +1,5 @@
 // Shared plumbing for sfkit job, gate and route.
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 /** Reviewer name → model alias, e.g. { code: "sonnet", ux: "sonnet" }. */
@@ -142,6 +142,47 @@ export function firstLine(path: string): string | null {
   return existsSync(path)
     ? readFileSync(path, "utf8").split("\n", 1)[0]!.trim()
     : null
+}
+
+/** Every file under dir, as paths relative to it, sorted within each folder. */
+export function filesUnder(dir: string): string[] {
+  return readdirSync(dir)
+    .sort()
+    .flatMap((name) => {
+      const path = join(dir, name)
+      return statSync(path).isDirectory()
+        ? filesUnder(path).map((f) => join(name, f))
+        : [name]
+    })
+}
+
+/** What a gate or a review says on its first line; `pending` without a file, `invalid` when unreadable. */
+export type Verdict = "PASS" | "CHANGES" | "FAIL" | "pending" | "invalid"
+
+const VERDICT_LINE = {
+  gate: /^GATE:\s*(PASS|FAIL)$/,
+  review: /^VERDICT:\s*(PASS|CHANGES)$/,
+}
+
+/** The verdict on the first line of a gate's checks.md or a reviewer's review-<r>.md. */
+export function verdictOf(
+  line: string | null | undefined,
+  kind: keyof typeof VERDICT_LINE
+): Verdict {
+  if (line === null || line === undefined) return "pending"
+  const m = line.match(VERDICT_LINE[kind])
+  return m ? (m[1] as Verdict) : "invalid"
+}
+
+/** Time between two instants at a glance: 42m, 2h05m. */
+export function elapsed(start: Date, end: Date): string {
+  const minutes = Math.max(
+    0,
+    Math.floor((end.getTime() - start.getTime()) / 60000)
+  )
+  return minutes >= 60
+    ? `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`
+    : `${minutes}m`
 }
 
 /** KEY: value lines at the top of an agent's file, up to the first blank line. */

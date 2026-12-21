@@ -92,6 +92,29 @@ test("shows a round's reviewers only once its gate passed", () => {
   ])
 })
 
+test("leaves first-review reviewers out of the rounds they sat out", () => {
+  const j = job({
+    round: 2,
+    agents: { reviewers: { code: "sonnet", coderabbit: "sonnet" } },
+    reviews: { code: "pending" },
+    files: {
+      "round-1/checks.md": "GATE: PASS",
+      "round-1/review-code.md": "VERDICT: CHANGES",
+      "round-1/review-coderabbit.md": "VERDICT: PASS",
+      "round-2/checks.md": "GATE: PASS",
+    },
+  })
+  expect(roundChips(j, 1).map((c) => c.label)).toEqual([
+    "gate",
+    "code",
+    "coderabbit",
+  ])
+  expect(roundChips(j, 2)).toEqual([
+    { label: "gate", verdict: "PASS", waiting: false },
+    { label: "code", verdict: "pending", waiting: true },
+  ])
+})
+
 test("marks a verdict line it cannot read as invalid", () => {
   const j = job({
     stage: "gate",
@@ -148,6 +171,8 @@ test("fits 7 columns, 4, or a single list to the terminal width", () => {
 test("orders a job's files as its steps write them", () => {
   expect(
     sortFiles([
+      "round-1/decision.md",
+      "round-1/build.md",
       "round-2/checks.md",
       "round-1/review-ui.md",
       "feedback-1.md",
@@ -159,8 +184,10 @@ test("orders a job's files as its steps write them", () => {
     "issue.md",
     "spec.md",
     "feedback-1.md",
+    "round-1/build.md",
     "round-1/checks.md",
     "round-1/review-ui.md",
+    "round-1/decision.md",
     "round-2/checks.md",
   ])
   expect(fileLabel("round-2/review-code.md")).toEqual({

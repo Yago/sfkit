@@ -1,24 +1,24 @@
 // The dashboard's model: read the jobs, then sort them onto the board. Pure, so it is tested
 // without a terminal; src/dashboard-tui.tsx only draws what these functions return.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { formatTokens } from "./common.ts"
+import {
+  type Verdict,
+  elapsed as elapsedBetween,
+  filesUnder,
+  firstLine,
+  formatTokens,
+  verdictOf,
+} from "./common.ts"
+import { holdsSlot } from "./stage.ts"
 
-/** Every .md file under dir, as paths relative to it. */
-function markdownFiles(dir: string, prefix = ""): string[] {
-  return readdirSync(dir)
-    .sort()
-    .flatMap((name) => {
-      const path = join(dir, name)
-      if (statSync(path).isDirectory())
-        return markdownFiles(path, `${prefix}${name}/`)
-      return name.endsWith(".md") ? [prefix + name] : []
-    })
-}
+export type { Verdict }
 
-const firstLine = (path: string) =>
-  readFileSync(path, "utf8").split("\n")[0]!.trim()
-
+/**
+ * A job as the board reads it from job.json: whatever is there, since the board must still draw
+ * a job an older or newer engine wrote. That is why `stage` is a string here: `board` reports
+ * the ones it doesn't know.
+ */
 export interface Job {
   id: string
   title: string
@@ -30,6 +30,8 @@ export interface Job {
   pr_url?: string
   intake?: { risk?: string }
   agents?: { reviewers?: Record<string, string> }
+  /** The current round's reviewers and their verdicts, once the round reached review. */
+  reviews?: Record<string, string>
   tokens?: number
   started: string
   ended?: string
@@ -50,7 +52,9 @@ export function jobs(root: string): Job[] {
     .map((id) => {
       const d = join(dir, id)
       const files = Object.fromEntries(
-        markdownFiles(d).map((f) => [f, firstLine(join(d, f))])
+        filesUnder(d)
+          .filter((f) => f.endsWith(".md"))
+          .map((f) => [f, firstLine(join(d, f)) ?? ""])
       )
       return { ...JSON.parse(readFileSync(join(d, "job.json"), "utf8")), files }
     })
@@ -80,30 +84,8 @@ export const COLUMNS: Column[] = [
   },
 ]
 const STAGES = new Set(COLUMNS.flatMap((c) => c.stages))
-export const LIVE = new Set([
-  "intake",
-  "spec",
-  "build",
-  "gate",
-  "review",
-  "approve",
-  "merging",
-])
-const SHORT: Record<string, string> = {
-  code: "code",
-  ux: "ux",
-  ui: "ui",
-  security: "sec",
-  content: "txt",
-}
-
-export type Verdict = "PASS" | "CHANGES" | "FAIL" | "pending" | "invalid"
-
-export function verdictOf(line: string | undefined): Verdict {
-  if (line === undefined) return "pending"
-  const m = line.match(/^(?:VERDICT|GATE):\s*(PASS|CHANGES|FAIL)$/)
-  return m ? (m[1] as Verdict) : "invalid"
-}
+/** A reviewer's chip label, when its name is too long for a card. */
+const CHIP_LABEL: Record<string, string> = { security: "sec" }
 
 /** A verdict chip: `waiting` when its step is running now. */
 export interface Chip {
@@ -112,19 +94,31 @@ export interface Chip {
   waiting: boolean
 }
 
-/** A round's chips, from its files' first lines: the gate, then each routed reviewer once it passed. */
+/**
+ * The reviewers of a job's round n. First-review-only reviewers sit out later rounds: the
+ * current round's reviewers are the keys of `reviews`, and a past round's each left a file.
+ */
+function roundReviewers(job: Job, n: number): string[] {
+  const routed = Object.keys(job.agents?.reviewers ?? {})
+  if (n !== job.round)
+    return routed.filter((r) => `round-${n}/review-${r}.md` in job.files)
+  const current = Object.keys(job.reviews ?? {})
+  return current.length ? current : routed
+}
+
+/** A round's chips, from its files' first lines: the gate, then each of the round's reviewers once it passed. */
 export function roundChips(job: Job, n: number): Chip[] {
   const dir = `round-${n}/`
   const current = n === job.round
-  const gate = verdictOf(job.files[`${dir}checks.md`])
+  const gate = verdictOf(job.files[`${dir}checks.md`], "gate")
   const chips: Chip[] = [
     { label: "gate", verdict: gate, waiting: current && job.stage === "gate" },
   ]
   if (gate !== "PASS") return chips
-  for (const r of Object.keys(job.agents?.reviewers ?? {})) {
+  for (const r of roundReviewers(job, n)) {
     chips.push({
-      label: SHORT[r] ?? r,
-      verdict: verdictOf(job.files[`${dir}review-${r}.md`]),
+      label: CHIP_LABEL[r] ?? r,
+      verdict: verdictOf(job.files[`${dir}review-${r}.md`], "review"),
       waiting: current && job.stage === "review",
     })
   }
@@ -132,14 +126,10 @@ export function roundChips(job: Job, n: number): Chip[] {
 }
 
 export function elapsed(job: Job, now = new Date()): string {
-  const end = job.ended ? new Date(job.ended) : now
-  const min = Math.max(
-    0,
-    Math.floor((end.getTime() - new Date(job.started).getTime()) / 60000)
+  return elapsedBetween(
+    new Date(job.started),
+    job.ended ? new Date(job.ended) : now
   )
-  return min >= 60
-    ? `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}m`
-    : `${min}m`
 }
 
 /** What a card shows next to its number: its stage when it waits on someone. */
@@ -169,7 +159,7 @@ export function board(all: Job[]): {
 }
 
 export function totals(all: Job[]): string {
-  const running = all.filter((j) => LIVE.has(j.stage)).length
+  const running = all.filter((j) => holdsSlot(j.stage)).length
   const tokens = all.reduce((sum, j) => sum + (Number(j.tokens) || 0), 0)
   return `${running} running · ${formatTokens(tokens)} tok`
 }
@@ -181,7 +171,8 @@ export function boardColumns(width: number): 7 | 4 | 1 {
 
 // ---- Drawer --------------------------------------------------------------
 
-const ORDER = [
+/** The job's own files, in the order its steps write them. */
+const JOB_FILE_ORDER = [
   "issue.md",
   "intake.md",
   "spec.md",
@@ -189,21 +180,22 @@ const ORDER = [
   "decision.md",
   "rejection.md",
 ]
-const ROUND_ORDER = [
-  "checks",
-  "review-code",
-  "review-security",
-  "review-content",
-  "review-ux",
-  "review-ui",
-  "merge-checks",
-]
+
+/** Where a round's file comes in its round: build, gate, reviews (by name), merge gate, decision. */
+function roundStep(name: string): number {
+  if (name === "build") return 0
+  if (name === "checks") return 1
+  if (name.startsWith("review-")) return 2
+  if (name === "merge-checks") return 3
+  if (name === "decision") return 4
+  return 5
+}
 
 function fileRank(path: string): [number, number, string] {
-  if (ORDER.includes(path)) return [0, ORDER.indexOf(path), path]
+  if (JOB_FILE_ORDER.includes(path))
+    return [0, JOB_FILE_ORDER.indexOf(path), path]
   const round = path.match(/^round-(\d+)\/(.+)\.md$/)
-  if (round)
-    return [2, Number(round[1]) * 10 + ROUND_ORDER.indexOf(round[2]!), path]
+  if (round) return [2, Number(round[1]) * 10 + roundStep(round[2]!), path]
   return [1, 0, path] // intake-<k>.md, feedback-<k>.md, conflict.md
 }
 

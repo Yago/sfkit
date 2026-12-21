@@ -18,7 +18,7 @@ usage:
   sfkit dashboard               the board of jobs, in the terminal
   sfkit job <command> …         the only writer of factory/jobs/<id>/job.json (sfkit job, for its commands)
   sfkit gate <job-id> …         run factory/checks.sh in a job's worktree
-  sfkit route <job-id>          risk + surfaces → the job's reviewers
+  sfkit route <job>             risk + surfaces → the job's reviewers
   sfkit --version`
 
 /**
@@ -48,22 +48,23 @@ function guard(args: string[]) {
 }
 
 const [command, ...args] = process.argv.slice(2)
+/** The engine's commands, each loaded only when it runs. */
+const ENGINE: Record<string, () => Promise<{ cli(argv: string[]): void }>> = {
+  job: () => import("../src/job.ts"),
+  gate: () => import("../src/gate.ts"),
+  route: () => import("../src/route.ts"),
+}
+
 switch (command) {
   case "job":
-    guard(args)
-    ;(await import("../src/job.ts")).cli(args)
-    break
   case "gate":
-    guard(args)
-    ;(await import("../src/gate.ts")).cli(args)
-    break
   case "route":
     guard(args)
-    ;(await import("../src/route.ts")).cli(args)
+    ;(await ENGINE[command]!()).cli(args)
     break
   case "dashboard":
     guard(["dashboard"])
-    await (await import("../src/dashboard-tui.tsx")).cli(args)
+    await (await import("../src/dashboard-tui.tsx")).cli()
     break
   case "init":
     ;(await import("../src/init.ts")).cli(args)

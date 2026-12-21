@@ -37,8 +37,9 @@ other jobs.
    message names. Address each finding in a `VERDICT: CHANGES` file. Notes in
    `VERDICT: PASS` files are optional.
 5. When the prompt names a `feedback-*.md` file, read it: the user's feedback
-   after the job escalated. Read `decision.md` and every round folder too, so
-   you know the history. The feedback comes before the reviews and the spec
+   after the job escalated. Read every round folder too, so you know the
+   history: each holds its round's `build.md`, checks, reviews and
+   `decision.md`. The feedback comes before the reviews and the spec
    where they disagree.
 
 ## Build
@@ -106,8 +107,9 @@ identifiers: the factory's scripts and the dashboard parse them.
 
 ## Write build.md
 
-Rewrite it at the end of every round. Keep the Log from earlier rounds and add
-an entry for this one.
+Write it at the end of every round. When a new round starts, the factory files
+the last round's `build.md` as `round-<N-1>/build.md`: start from that one,
+keep its Log from earlier rounds and add an entry for this round.
 
 ```markdown
 STATUS: READY
