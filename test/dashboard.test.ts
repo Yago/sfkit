@@ -8,11 +8,14 @@ import {
   boardColumns,
   documentParts,
   elapsed,
+  FALLBACK_BG,
   fileLabel,
   flag,
   jobs,
+  repoName,
   roundChips,
   sortFiles,
+  theme,
   tone,
   totals,
   type Job,
@@ -224,4 +227,42 @@ test("splits a file into verdict, header, summary and body", () => {
     summary: null,
     body: "# Spec\n\nbody",
   })
+})
+
+test("reads the repository's name from a git remote URL", () => {
+  expect(repoName("git@github.com:Yago/sfkit.git\n")).toBe("sfkit")
+  expect(repoName("https://github.com/Yago/sfkit")).toBe("sfkit")
+  expect(repoName("https://github.com/Yago/sfkit.git/")).toBe("sfkit")
+  expect(repoName("ssh://git@host:22/team/my-app.git")).toBe("my-app")
+  expect(repoName("")).toBeNull()
+})
+
+/** The sum of a `#rrggbb` color's channels: enough to tell which of two grays is lighter. */
+function lightness(hex: string): number {
+  return [1, 3, 5].reduce(
+    (sum, i) => sum + parseInt(hex.slice(i, i + 2), 16),
+    0
+  )
+}
+
+test("lets a detected background show through and picks the palette by it", () => {
+  const dark = theme("#000000")
+  expect(dark.bg).toBeUndefined()
+  expect(dark.text).toBe("#e4e5ea")
+  expect(lightness(dark.card)).toBeGreaterThan(lightness(dark.panel))
+  expect(lightness(dark.line)).toBeGreaterThan(lightness(dark.card))
+
+  const light = theme("#ffffff")
+  expect(light.bg).toBeUndefined()
+  expect(light.text).toBe("#1f2330")
+  expect(lightness(light.card)).toBeLessThan(lightness(light.panel))
+  expect(lightness(light.line)).toBeLessThan(lightness(light.card))
+})
+
+test("paints its own dark background when the terminal doesn't answer", () => {
+  for (const seen of [null, undefined, "", "rgb(1,2,3)"]) {
+    const t = theme(seen)
+    expect(t.bg).toBe(FALLBACK_BG)
+    expect(t.text).toBe("#e4e5ea")
+  }
 })

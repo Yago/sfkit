@@ -14,7 +14,7 @@ import {
   useTerminalDimensions,
 } from "@opentui/react"
 import { existsSync, readFileSync, watch } from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { findRepo, formatTokens } from "./common.ts"
 import {
@@ -26,13 +26,16 @@ import {
   flag,
   jobs as readJobs,
   primaryUrl,
+  repoName,
   roundChips,
   sortFiles,
+  theme,
   tone,
   totals,
   type Chip,
   type Column,
   type Job,
+  type Theme,
   type Tone,
 } from "./dashboard.ts"
 import { TERMINAL, holdsSlot } from "./stage.ts"
@@ -42,26 +45,21 @@ let ROOT = ""
 const DEBOUNCE_MS = 200
 const FALLBACK_MS = 10_000
 
-/** The board's palette. */
-const COLOR = {
-  bg: "#14151b",
-  panel: "#1a1c24",
-  card: "#20222c",
-  line: "#2b2e3b",
-  text: "#e4e5ea",
-  muted: "#868ba0",
-  faint: "#5b6075",
-  active: "#8be9fd",
-  pass: "#50fa7b",
-  changes: "#ffb86c",
-  human: "#ff5555",
-  merged: "#bd93f9",
+/** The project's name, shown as the board's title; set by cli() before the first render. */
+let PROJECT = ""
+
+/** The board's palette, set by cli() from the terminal's background before the first render. */
+let COLOR: Theme = theme(null)
+
+/** The palette entry each tone is drawn in. A name, not a color, since COLOR is only set by cli(). */
+const TONE: Record<Tone, Exclude<keyof Theme, "bg">> = {
+  good: "pass",
+  warn: "changes",
+  stop: "human",
 }
 
-const TONE: Record<Tone, string> = {
-  good: COLOR.pass,
-  warn: COLOR.changes,
-  stop: COLOR.human,
+function toneColor(verdictTone: Tone): string {
+  return COLOR[TONE[verdictTone]]
 }
 
 function chipColor(chip: Chip): string {
@@ -326,11 +324,11 @@ function Document({
       {doc.verdict ? (
         <box
           border
-          borderColor={TONE[doc.verdict.tone]}
+          borderColor={toneColor(doc.verdict.tone)}
           paddingX={1}
           marginBottom={doc.head ? 0 : 1}
         >
-          <text fg={TONE[doc.verdict.tone]}>
+          <text fg={toneColor(doc.verdict.tone)}>
             <strong>{doc.verdict.text}</strong>
           </text>
         </box>
@@ -386,7 +384,7 @@ function Drawer(props: {
           bg={f === path ? COLOR.card : undefined}
           wrapMode="none"
         >
-          <span fg={t ? TONE[t] : COLOR.faint}>● </span>
+          <span fg={t ? toneColor(t) : COLOR.faint}>● </span>
           {name}
         </text>
       </box>
@@ -564,11 +562,10 @@ export function App() {
         flexDirection="row"
         flexShrink={0}
         paddingX={2}
-        paddingTop={1}
         justifyContent="space-between"
       >
         <text fg={COLOR.text}>
-          <strong>Software factory</strong>
+          <strong>{PROJECT}</strong>
         </text>
         <text fg={status.ok ? COLOR.muted : COLOR.human}>
           <span fg={status.ok ? COLOR.pass : COLOR.human}>● </span>
@@ -686,12 +683,41 @@ function markdownStyle(renderer: CliRenderer): SyntaxStyle {
   )
 }
 
+/**
+ * The repository's name from its `origin` remote, else the name of its folder. git is there:
+ * findRepo() already ran it.
+ */
+function projectName(repo: string): string {
+  const r = Bun.spawnSync(["git", "remote", "get-url", "origin"], {
+    cwd: repo,
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const fromRemote = r.exitCode === 0 ? repoName(r.stdout.toString()) : null
+  return fromRemote ?? basename(repo)
+}
+
+/** The terminal's background color, or null when it doesn't answer in time. */
+async function terminalBackground(
+  renderer: CliRenderer
+): Promise<string | null> {
+  try {
+    const palette = await renderer.getPalette({ timeout: 500, size: 1 })
+    return palette.defaultBackground || null
+  } catch {
+    return null
+  }
+}
+
 export async function cli() {
-  ROOT = join(findRepo(), "factory")
+  const repo = findRepo()
+  ROOT = join(repo, "factory")
+  PROJECT = projectName(repo)
   const renderer = await createCliRenderer({
     exitOnCtrlC: false,
     useMouse: true,
   })
   renderer.on("destroy", () => process.exit(0))
+  COLOR = theme(await terminalBackground(renderer))
   createRoot(renderer).render(<App />)
 }

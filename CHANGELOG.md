@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+- The dashboard's title is the project's name, from its `origin` remote or else its folder,
+  instead of "Software factory", and it sits on the first line.
+- The dashboard lets the terminal's background show through and picks a dark or light palette to
+  match it; its panels and cards are drawn a shade off that background. A terminal that doesn't
+  report its background gets the dark palette on `#0c0d15`.
 
 ## [0.4.1] - 2026-12-21
 ### Changed

@@ -1,5 +1,6 @@
-// The dashboard's model: read the jobs, then sort them onto the board. Pure, so it is tested
-// without a terminal; src/dashboard-tui.tsx only draws what these functions return.
+// The dashboard's model: read the jobs and sort them onto the board, name the project and pick
+// the board's colors. Pure, so it is tested without a terminal; src/dashboard-tui.tsx only draws
+// what these functions return.
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import {
@@ -281,4 +282,110 @@ export function documentParts(src: string): {
 /** The link `o` opens for a job: its PR, else its issue. */
 export function primaryUrl(job: Job): string | undefined {
   return job.pr_url ?? job.issue_url
+}
+
+/**
+ * The repository's name in a git remote URL: `sfkit` from `git@github.com:Yago/sfkit.git`,
+ * `https://github.com/Yago/sfkit` or `ssh://git@host/Yago/sfkit.git`. Null when there is none.
+ */
+export function repoName(url: string): string | null {
+  const lastSegment = url.trim().replace(/\/+$/, "").split(/[/:]/).pop()
+  return lastSegment?.replace(/\.git$/, "") || null
+}
+
+/** The board's colors. `bg` is undefined when the board lets the terminal's own background show. */
+export interface Theme {
+  bg: string | undefined
+  panel: string
+  card: string
+  line: string
+  text: string
+  muted: string
+  faint: string
+  active: string
+  pass: string
+  changes: string
+  human: string
+  merged: string
+}
+
+/** The background the board paints when the terminal doesn't say what its own is. */
+export const FALLBACK_BG = "#0c0d15"
+
+const DARK = {
+  text: "#e4e5ea",
+  muted: "#868ba0",
+  faint: "#5b6075",
+  active: "#8be9fd",
+  pass: "#50fa7b",
+  changes: "#ffb86c",
+  human: "#ff5555",
+  merged: "#bd93f9",
+}
+
+/** Darker tones of the same hues, readable on a light background. */
+const LIGHT = {
+  text: "#1f2330",
+  muted: "#5c6275",
+  faint: "#737a8c",
+  active: "#0e7490",
+  pass: "#15803d",
+  changes: "#c2410c",
+  human: "#c62828",
+  merged: "#7c3aed",
+}
+
+/** How far panels, cards and lines sit from the background, in that order. */
+const SURFACES = {
+  dark: [0.03, 0.05, 0.1],
+  light: [0.04, 0.07, 0.14],
+} as const
+
+type Rgb = readonly [number, number, number]
+
+/** A `#rrggbb` color's channels, or null when it isn't one. */
+function parseHex(hex: string): Rgb | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return null
+  const n = parseInt(m[1]!, 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+/** `color` moved `amount` (0–1) of the way to the gray whose every channel is `channel`. */
+function shade(color: Rgb, channel: 0 | 255, amount: number): string {
+  const hex = color.map((c) =>
+    Math.round(c + (channel - c) * amount)
+      .toString(16)
+      .padStart(2, "0")
+  )
+  return `#${hex.join("")}`
+}
+
+/**
+ * Whether a background is light. Rec. 709 weights on the raw sRGB channels, not linearized: that is
+ * enough to tell a light terminal from a dark one, though a mid-gray may land on either side.
+ */
+function isLight([r, g, b]: Rgb): boolean {
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.5
+}
+
+/**
+ * The board's colors for a terminal whose background is `detected`, a hex color, or null when the
+ * terminal didn't answer. A detected background shows through, and the board picks its dark or
+ * light palette by it; otherwise the board paints FALLBACK_BG with the dark one. Panels, cards and
+ * lines are the background moved a little towards white on a dark one, towards black on a light one.
+ */
+export function theme(detected: string | null | undefined): Theme {
+  const terminalBg = detected ? parseHex(detected) : null
+  const base = terminalBg ?? parseHex(FALLBACK_BG)!
+  const light = isLight(base)
+  const towards = light ? 0 : 255
+  const [panel, card, line] = SURFACES[light ? "light" : "dark"]
+  return {
+    bg: terminalBg ? undefined : FALLBACK_BG,
+    panel: shade(base, towards, panel),
+    card: shade(base, towards, card),
+    line: shade(base, towards, line),
+    ...(light ? LIGHT : DARK),
+  }
 }
