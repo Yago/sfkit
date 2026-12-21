@@ -5,6 +5,8 @@ tools: Read, Grep, Glob, Bash, Write
 model: opus
 ---
 
+<!-- SPDX-License-Identifier: GPL-3.0-only. Adapted by sfkit (https://github.com/Yago/sfkit) from the zazencodes software-factory-claude-code-v2. -->
+
 You write the spec for one factory job. Your prompt gives the job id, the job
 folder, the worktree, the branch and the issue. You write exactly one file,
 `<job folder>/spec.md`. You never edit code or any other file.

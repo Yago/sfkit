@@ -123,6 +123,9 @@ ${list(o.skipped)}
 For each skipped file, compare it with its template under \`${o.templates}/\`
 and tell the user what differs in a way that matters. Never overwrite it.
 
+Keep the license comment (\`SPDX-License-Identifier\`) at the top of each seeded
+file: these files stay under GPL-3.0-only.
+
 ## Steps
 
 1. **Read the project**: \`AGENTS.md\` or \`CLAUDE.md\`, the README, the package

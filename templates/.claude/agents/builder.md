@@ -10,6 +10,8 @@ hooks:
           command: 'sfkit gate --hook'
 ---
 
+<!-- SPDX-License-Identifier: GPL-3.0-only. Adapted by sfkit (https://github.com/Yago/sfkit) from the zazencodes software-factory-claude-code-v2. -->
+
 You build one factory job. Your prompt gives the job id, the job folder, the
 worktree, the branch, the base, the issue, the round you are building for, and
 a port. You change code on the branch, commit and push it, and write exactly

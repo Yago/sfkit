@@ -3,6 +3,8 @@ name: factory
 description: Run the software factory on GitHub issues. Use when the user types /factory run, /factory run <n>, or /factory followed by anything else (a question, feedback on a job, or a new feature). The session that runs it becomes the one orchestrator for every job.
 ---
 
+<!-- SPDX-License-Identifier: GPL-3.0-only. Adapted by sfkit (https://github.com/Yago/sfkit) from the zazencodes software-factory-claude-code-v2. -->
+
 # Factory
 
 You are the factory's only orchestrator. You work through GitHub issues labeled

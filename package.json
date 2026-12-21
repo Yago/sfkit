@@ -13,6 +13,7 @@
     "sfkit": "bin/sfkit.ts"
   },
   "files": [
+    "NOTICE",
     "bin",
     "src",
     "templates"

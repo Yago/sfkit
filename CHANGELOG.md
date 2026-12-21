@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The README shows the dashboard: the board, and a job's drawer.
 - `bun scripts/demo.ts` writes a made-up project with jobs at every stage, to run the dashboard
   on without a real factory. The screenshots come from it.
+- A `NOTICE` file with the copyright notices of sfkit and of the zazencodes factory it adapts.
+- Each seeded template starts with a license comment (`SPDX-License-Identifier: GPL-3.0-only`)
+  naming where it comes from, and the setup prompt asks to keep it. The README says these files
+  stay under GPL-3.0-only in the projects they are seeded into.
 
 ## [0.4.2] - 2026-12-21
 ### Changed
