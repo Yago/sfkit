@@ -33,10 +33,17 @@ reviews ready PRs within minutes. Run, with a Bash timeout of 600000 ms:
 cd <main checkout> && sfkit coderabbit <job-id>
 ```
 
-It prints `CODERABBIT: DONE <sha>` once CodeRabbit's check on the PR head has
-completed, or `CODERABBIT: ABSENT <sha>` after about ten minutes without one.
-On ABSENT, skip to step 4: write `VERDICT: PASS` and say in the Summary that
-CodeRabbit didn't review the PR in time, so the approver knows.
+It prints `CODERABBIT: DONE <sha> <conclusion>` once CodeRabbit's check on the
+PR head has completed, or `CODERABBIT: ABSENT <sha>` after about ten minutes
+without one. On ABSENT, skip to step 4: write `VERDICT: PASS` and say in the
+Summary that CodeRabbit didn't review the PR in time, so the approver knows.
+
+On DONE, the conclusion says how the check ended. Anything but `success` may
+mean CodeRabbit didn't review the commit (skipped, rate-limited, failed):
+carry on with steps 2 and 3, and if you then find no comment from it, say in
+the Summary that its check ended `<conclusion>` and that it may not have
+reviewed the PR. Never write that CodeRabbit reviewed and found nothing unless
+the conclusion is `success`.
 
 ## 2. Read
 
@@ -101,7 +108,8 @@ parse them.
 VERDICT: PASS | CHANGES
 
 ## Summary
-- 3 to 5 short bullets: whether CodeRabbit reviewed, how many comments, how
+- 3 to 5 short bullets: whether CodeRabbit reviewed (and its check's
+  conclusion when it isn't success), how many comments, how
   many kept and dismissed, and the gist of what is kept
 
 ## Findings

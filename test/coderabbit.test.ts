@@ -20,8 +20,16 @@ function options(fake: FakeRunner, timeoutMs = 60_000): WaitOptions {
   }
 }
 
-const checks = (...runs: { slug: string; status: string }[]) =>
-  JSON.stringify(runs.map((r) => ({ app: { slug: r.slug }, status: r.status })))
+const checks = (
+  ...runs: { slug: string; status: string; conclusion?: string }[]
+) =>
+  JSON.stringify(
+    runs.map((r) => ({
+      app: { slug: r.slug },
+      status: r.status,
+      conclusion: r.conclusion ?? null,
+    }))
+  )
 
 describe("waitForCodeRabbit", () => {
   test("returns once CodeRabbit's check on the head commit has completed", async () => {
@@ -38,13 +46,17 @@ describe("waitForCodeRabbit", () => {
                   { slug: "coderabbitai", status: "in_progress" },
                   { slug: "vercel", status: "completed" }
                 )
-              : checks({ slug: "coderabbitai", status: "completed" }),
+              : checks({
+                  slug: "coderabbitai",
+                  status: "completed",
+                  conclusion: "success",
+                }),
         }
       }
     )
     expect(await waitForCodeRabbit(options(fake))).toEqual({
       sha: SHA,
-      done: true,
+      conclusion: "success",
     })
     expect(polls).toBe(3)
   })
@@ -55,10 +67,26 @@ describe("waitForCodeRabbit", () => {
       .on("gh api", { stdout: checks({ slug: "vercel", status: "completed" }) })
     expect(await waitForCodeRabbit(options(fake, 50_000))).toEqual({
       sha: SHA,
-      done: false,
+      conclusion: null,
     })
     // t = 0, 20 s, 40 s, then 50 s at the deadline.
     expect(fake.called("gh api")).toHaveLength(4)
+  })
+
+  test("reports a check that completed without reviewing, by its conclusion", async () => {
+    const fake = new FakeRunner()
+      .on("gh pr view 42", { stdout: `${SHA}\n` })
+      .on("gh api", {
+        stdout: checks({
+          slug: "coderabbitai",
+          status: "completed",
+          conclusion: "skipped",
+        }),
+      })
+    expect(await waitForCodeRabbit(options(fake))).toEqual({
+      sha: SHA,
+      conclusion: "skipped",
+    })
   })
 
   test("refuses when gh fails", async () => {

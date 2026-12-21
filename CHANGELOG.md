@@ -1,4 +1,5 @@
 # Changelog
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
@@ -6,8 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-21
+
+### Changed
+
+- `sfkit coderabbit` prints the check's conclusion: `CODERABBIT: DONE <sha> <conclusion>`. The
+  `reviewer-coderabbit` agent no longer reports a review when the check ended skipped or failed
+  and left no comment.
+- The `builder` template answers and resolves a PR review thread that a finding names, once its
+  fix is pushed. Project kits seeded earlier should take that paragraph (step 5 of its reading
+  list) when they add a reviewer that keeps threads open, such as `reviewer-coderabbit`.
+- The README's CodeRabbit example routes the reviewer to `opus`, as its agent expects, and says
+  what happens to CodeRabbit's comments after the first review round.
+
+### Fixed
+
+- `sfkit coderabbit` says `no job <id>` for an unknown job instead of crashing, prints its usage
+  on `--help`, and refuses `--timeout` without a value.
+
+### Upgrading from 0.3
+
+- Set `"sfkit": "^0.4.0"` in `factory/config.json`: a `^0.3.0` range doesn't accept 0.4, and the
+  engine refuses to run outside the range. Nothing else in a 0.3 project kit has to change.
+
 ## [0.4.0] - 2026-12-21
+
 ### Added
+
 - `sfkit coderabbit <job-id> [--timeout <seconds>]`: waits until CodeRabbit's check run on the
   job's PR head has completed, then prints `CODERABBIT: DONE <sha>`, or `CODERABBIT: ABSENT <sha>`
   after the timeout (570 s by default).
@@ -16,7 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   triages its comments; the README's CodeRabbit section says how to add it.
 
 ## [0.3.0] - 2026-12-21
+
 ### Added
+
 - The approver has a third verdict, `CHANGES`: `approve → build` sends a defect back to the
   builder for a full round instead of escalating it. In the last round allowed, the job goes to
   `needs-human` with the approver's findings.
@@ -28,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/adr/`: why sfkit is a global CLI, and how the factory decides when to escalate.
 
 ### Changed
+
 - The `approver` template no longer escalates by category (a new dependency, a CI change, a schema
   migration…). It escalates a risk or a choice it can name, sends fixable defects back to the
   builder, and merges cheap-to-reverse product assumptions with a notice.
@@ -44,6 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sfkit route` takes an issue number as well as a job id.
 
 ### Fixed
+
 - An approval or a `STATUS: READY` from an earlier round no longer justifies a move in a later
   one: the round after a merge conflict needs its own build report and its own approval.
 - `merging → needs-human` is refused unless `decision.md` is an escalation.
@@ -53,11 +83,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `/factory` skill and the dashboard leave first-review reviewers out of later rounds.
 
 ## [0.2.0] - 2026-12-20
+
 ### Changed
+
 - ♻️ Replace API cost with token counts
 
 ## [0.1.0] - 2026-12-17
+
 ### Added
+
 - `sfkit job`, the only writer of `job.json`: queue, create, advance, merge, feedback, reject,
   agents, sync and summary. It takes each `factory`-labeled issue through intake → spec → build →
   gate → review → approve → merge, and refuses any move the job's files do not justify.

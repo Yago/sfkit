@@ -37,7 +37,14 @@ other jobs.
    `decision.md` (`round-<N-1>/decision.md`).
 5. When reviews asked for changes, every `review-*.md` in the round folder the
    message names. Address each finding in a `VERDICT: CHANGES` file. Notes in
-   `VERDICT: PASS` files are optional.
+   `VERDICT: PASS` files are optional. When a finding names a review thread
+   on the PR (a comment id and a thread id), answer that thread once your fix
+   is pushed, in one line saying what you changed, then resolve it:
+
+   ```bash
+   gh api -X POST repos/{owner}/{repo}/pulls/<pr>/comments/<comment id>/replies -f body="<what you changed>"
+   gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<thread id>"}){thread{isResolved}}}'
+   ```
 6. When the prompt names a `feedback-*.md` file, read it: the user's feedback
    after the job escalated. Read every round folder too, so you know the
    history: each holds its round's `build.md`, checks, reviews and

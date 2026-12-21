@@ -187,7 +187,7 @@ To have CodeRabbit review each job's first review round, add the reviewer that t
 to `config.json`:
 
 ```json
-"first_review_reviewers": { "coderabbit": "sonnet" }
+"first_review_reviewers": { "coderabbit": "opus" }
 ```
 
 and copy its agent from sfkit's optional templates, which `sfkit init` doesn't seed:
@@ -199,9 +199,14 @@ cp "$(dirname "$(readlink -f "$(command -v sfkit)")")/../templates/optional/.cla
 Then replace its `TODO(sfkit)` markers, as for the rest of the kit. With a first-review reviewer
 configured, the draft PR becomes ready once it first passes the gate, since CodeRabbit only
 reviews ready PRs. The agent then runs `sfkit coderabbit <job-id>`, which polls the check runs of
-the PR's head commit until CodeRabbit's has completed and prints `CODERABBIT: DONE <sha>`, or
+the PR's head commit until CodeRabbit's has completed and prints
+`CODERABBIT: DONE <sha> <conclusion>` (anything but `success` may mean it didn't review), or
 `CODERABBIT: ABSENT <sha>` after 570 s (`--timeout <seconds>` to change it), so that a Bash call
 with a 10-minute limit returns.
+
+Only the comments of that first review round are triaged. CodeRabbit reviews every later push too,
+but nobody answers those comments: they stay open on the PR. If the repository requires resolved
+conversations before merging, `sfkit job merge` then fails and the job goes to `needs-human`.
 
 ## Develop
 

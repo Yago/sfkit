@@ -34,6 +34,10 @@ human.
 The step that runs the project's checks on a job's work; a failing gate sends the job back to build
 without any reviewer seeing it.
 
+**First-review reviewer**:
+A reviewer every job gets, in its first review round only, whatever its risk and surfaces.
+_Avoid_: one-shot reviewer, external reviewer
+
 **Escalation**:
 Handing a job to a human before it merges, because the factory can't make a decision the job
 needs. The job waits until the human merges its pull request, gives feedback or rejects it.
@@ -59,6 +63,7 @@ _Avoid_: runner, scheduler
 - The **Orchestrator** drives each **Job** through its **Stages** by calling the **Engine**.
 - A **Job** has one or more **Rounds**; each **Round** passes the **Gate** before review.
 - A **Job**'s files and worktree are **Runtime state**.
+- A **First-review reviewer** reviews a **Job** once; the **Rounds** after that go without it.
 - A **Job** ends a **Round** approved, sent back for another **Round**, or with an **Escalation**.
 - An approved **Job** that touches **Human paths** gets an **Escalation** from the **Engine**.
 - A merged **Job** may carry a **Notice**; a **Job** under **Escalation** never does.
