@@ -1,6 +1,6 @@
 {
   "name": "sfkit-cli",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "A software factory for Claude Code: GitHub issues → spec → build → gate → review → PR, with a terminal dashboard.",
   "license": "GPL-3.0-only",
   "author": "Yann Gouffon",

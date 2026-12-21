@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-21
+### Changed
+- The dashboard's title is the project's name, from its `origin` remote or else its folder,
+  instead of "Software factory", and it sits on the first line.
+- The dashboard lets the terminal's background show through and picks a dark or light palette to
+  match it; its panels and cards are drawn a shade off that background. A terminal that doesn't
+  report its background gets the dark palette on `#0c0d15`.
+
 ## [0.4.1] - 2026-12-21
 ### Changed
 - `sfkit coderabbit` prints the check's conclusion: `CODERABBIT: DONE <sha> <conclusion>`. The
@@ -87,7 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A check that the installed sfkit falls within the `sfkit` version range in `config.json`.
 - An API-equivalent cost per job, computed from Claude Code transcripts.
 
-[Unreleased]: https://github.com/Yago/sfkit/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/Yago/sfkit/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/Yago/sfkit/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/Yago/sfkit/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Yago/sfkit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Yago/sfkit/compare/v0.2.0...v0.3.0
