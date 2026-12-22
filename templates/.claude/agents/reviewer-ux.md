@@ -54,9 +54,10 @@ never kill by process name.
   situations the change must serve. -->
 - The copy is short, plain, consistent with the rest of the app, and uses the
   project's glossary. <!-- TODO(sfkit): the UI language and where the glossary lives. -->
-- Accessibility: real buttons and links, labels, focus order, keyboard use, and
-  alt text.
-- Mobile: it works at phone width.
+- Accessibility, to WCAG 2.2 AA: real buttons and links, labels, focus order
+  and focus trap in dialogs and overlays, keyboard use, alt text, and nothing
+  that moves when `prefers-reduced-motion` asks otherwise.
+- It works at phone, tablet and desktop widths.
 
 If the branch has no user-facing change, write PASS and say so.
 

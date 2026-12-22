@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   naming where it comes from, and the setup prompt asks to keep it. The README says these files
   stay under GPL-3.0-only in the projects they are seeded into.
 
+### Changed
+- Project kit templates, from improvements made in a project kit:
+  - `intake` reads `CONTEXT.md` when there is one.
+  - The `builder`'s reply to a review thread names the commit of the fix (`Fixed in <sha>: …`).
+  - `reviewer-ux` checks WCAG 2.2 AA, focus traps in dialogs and overlays, `prefers-reduced-motion`,
+    and phone, tablet and desktop widths.
+  - The `/factory` skill's diagram says the draft PR becomes ready at the first gate PASS when
+    `first_review_reviewers` is set.
+
+  Project kits seeded earlier keep working unchanged; take those lines from the templates to get
+  them.
+
 ## [0.4.2] - 2026-12-21
 ### Changed
 - The dashboard's title is the project's name, from its `origin` remote or else its folder,
