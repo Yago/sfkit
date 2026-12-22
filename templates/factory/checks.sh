@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only. Adapted by sfkit (https://github.com/Yago/sfkit) from the zazencodes software-factory-claude-code-v2.
 # The repo's checks. Exit 0 only when the branch is fit to review.
 #
 # The gate runs this script from the main checkout with the job's worktree as

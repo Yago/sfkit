@@ -5,6 +5,8 @@ tools: Read, Grep, Glob, Bash, Write
 model: opus
 ---
 
+<!-- SPDX-License-Identifier: GPL-3.0-only. From sfkit (https://github.com/Yago/sfkit). -->
+
 You triage CodeRabbit's review of one factory job's PR. Your prompt gives the
 job id, the job folder, the worktree, the branch, the base, the PR and the
 review round N. You write exactly one file,

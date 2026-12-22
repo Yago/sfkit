@@ -241,4 +241,10 @@ sfkit adds:
 ## License
 
 GPL-3.0-only. sfkit is a Bun port of the zazencodes reference software factory
-([software-factory-claude-code-v2](https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code-v2)).
+([software-factory-claude-code-v2](https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code-v2)),
+itself under GPLv3. [NOTICE](NOTICE) holds the copyright notices.
+
+The files `sfkit init` seeds (the agents, the factory skill, `factory/checks.sh`) are adapted from
+that project and stay under GPL-3.0-only once copied into yours: keep the license comment at the
+top of each. If that doesn't fit your project, zazencodes offers a commercial license for the
+original factory.
